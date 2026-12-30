@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { tick } from 'svelte';
 	import { toast } from 'svelte-sonner';
+	import ArrowDownIcon from '@lucide/svelte/icons/arrow-down';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import type { LogLine, RuntimeSnapshot, RuntimeState } from '#lib/types.js';
 
@@ -76,6 +77,40 @@
 		follow = viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight < 32;
 	}
 
+	function jumpToBottom() {
+		follow = true;
+		if (!viewport) return;
+		viewport.scrollTop = viewport.scrollHeight;
+	}
+
+	let viewLines = $derived(
+		lines.map((line) => {
+			const prefix = line.line.startsWith('> ') ? null : /^(\[[^\]]+\]\s*)/.exec(line.line);
+			return {
+				seq: line.seq,
+				tone: lineClass(line) || 'text-zinc-200',
+				mark: prefix ? prefix[1] : null,
+				body: prefix ? line.line.slice(prefix[1].length) : line.line
+			};
+		})
+	);
+
+	function lineClass(line: LogLine): string {
+		if (line.line.startsWith('> ')) return 'text-primary font-semibold';
+		if (line.source === 'system') {
+			return /\b(error|failed?|crash(ed)?|exception|not found)\b/i.test(line.line)
+				? 'text-rose-400'
+				: 'text-sky-400';
+		}
+		if (line.source === 'stderr') return 'text-rose-400';
+		if (/\b(ERROR|FATAL|SEVERE)\b|Exception\b|^\s+at [\w.$]/.test(line.line)) return 'text-rose-400';
+		if (/\bWARN(ING)?\b/.test(line.line)) return 'text-amber-300';
+		if (/\b(DEBUG|TRACE)\b/.test(line.line)) return 'text-zinc-500';
+		if (/\bDone \(/.test(line.line)) return 'text-emerald-400';
+		if (/<\w[^>]*>/.test(line.line)) return 'text-cyan-200';
+		return '';
+	}
+
 	async function submit(event: SubmitEvent) {
 		event.preventDefault();
 		const text = command.trim();
@@ -120,7 +155,7 @@
 </script>
 
 <div
-	class="dark flex h-[calc(100svh-16rem)] min-h-80 flex-col overflow-hidden rounded-lg border bg-zinc-950 font-mono text-[13px] leading-relaxed text-zinc-200 shadow-sm"
+	class="dark relative flex h-[calc(100svh-16rem)] min-h-80 flex-col overflow-hidden rounded-lg border bg-zinc-950 font-mono text-[13px] leading-relaxed text-zinc-200 shadow-sm"
 >
 	<div
 		bind:this={viewport}
@@ -130,16 +165,26 @@
 		{#if lines.length === 0}
 			<p class="text-zinc-500">No console output yet. Start the server to see logs here.</p>
 		{/if}
-		{#each lines as line (line.seq)}
-			<div
-				class={line.source === 'stderr'
-					? 'text-rose-400'
-					: line.source === 'system'
-						? 'text-sky-400'
-						: 'text-zinc-200'}>{line.line}</div
-			>
+		{#each viewLines as line (line.seq)}
+			<div class={line.tone}>
+				{#if line.mark}
+					<span class="text-zinc-500">{line.mark}</span>{line.body}{:else}{line.body}{/if}
+			</div>
 		{/each}
 	</div>
+	{#if !follow && lines.length > 0}
+		<Button
+			type="button"
+			size="icon-sm"
+			variant="secondary"
+			aria-label="Scroll to bottom"
+			title="Scroll to bottom"
+			class="absolute right-4 bottom-14 z-10 rounded-full border border-zinc-700 bg-zinc-800 text-zinc-100 shadow-lg hover:bg-zinc-700"
+			onclick={jumpToBottom}
+		>
+			<ArrowDownIcon class="size-4" />
+		</Button>
+	{/if}
 	<form
 		onsubmit={submit}
 		class="flex items-center gap-2 border-t border-zinc-800 bg-zinc-900/60 px-3 py-2"
