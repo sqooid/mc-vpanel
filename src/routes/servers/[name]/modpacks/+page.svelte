@@ -221,7 +221,8 @@
 				<Card.Title>{modpack ? 'Install a different modpack version' : 'Install a CurseForge modpack'}</Card.Title>
 				<Card.Description>
 					Browse CurseForge modpacks, pick a version, and the panel downloads the pack, extracts overrides
-					and installs mods. Requires <code>CURSEFORGE_API_KEY</code> in the panel <code>.env</code>.
+					and installs mods. Uses Prism Launcher's public CurseForge client key by default; set
+					<code>CURSEFORGE_API_KEY</code> in the panel <code>.env</code> to override it.
 				</Card.Description>
 			</Card.Header>
 			<Card.Content>

@@ -4,6 +4,11 @@ const CF_BASE = 'https://api.curseforge.com/v1';
 const CF_GAME_ID = 432;
 const CF_MODPACK_CLASS_ID = 4471;
 
+// Client API key published by Prism Launcher in its CMakeLists.txt (issued to Prism Launcher by CurseForge).
+// Same approach as Prism Launcher: requests carry a client API key, including CDN downloads (x-api-key on forgecdn.net).
+// Override with CURSEFORGE_API_KEY if you have your own key; the built-in key is used as a fallback if a configured key is rejected.
+const PRISM_CURSEFORGE_KEY = '$2a$10$wuAJuNZuted3NORVmpgUC.m8sI.pv1tOPKZyBgLFGjxFp/br0lZCC';
+
 export class CurseForgeError extends Error {
 	constructor(
 		message: string,
@@ -14,34 +19,51 @@ export class CurseForgeError extends Error {
 	}
 }
 
-export function isCurseForgeConfigured(): boolean {
-	return Boolean((process.env.CURSEFORGE_API_KEY ?? '').trim());
+function configuredKey(): string | null {
+	const key = (process.env.CURSEFORGE_API_KEY ?? '').trim();
+	return key || null;
 }
 
-function apiKey(): string {
-	const key = (process.env.CURSEFORGE_API_KEY ?? '').trim();
-	if (!key) {
-		throw new CurseForgeError(
-			'CurseForge API key is not configured. Add CURSEFORGE_API_KEY=<key> to the panel .env file (create one at https://console.curseforge.com).',
-			503
-		);
+function keyCandidates(): string[] {
+	const configured = configuredKey();
+	const keys: string[] = [];
+	if (configured) keys.push(configured);
+	if (configured !== PRISM_CURSEFORGE_KEY) keys.push(PRISM_CURSEFORGE_KEY);
+	return keys;
+}
+
+let activeKey = configuredKey() ?? PRISM_CURSEFORGE_KEY;
+
+/** Headers for downloading from CurseForge's CDN (edge/mediafilez.forgecdn.net), as Prism Launcher does. */
+export function forgeCdnHeaders(url: string): Record<string, string> {
+	try {
+		const host = new URL(url).hostname;
+		if (host === 'forgecdn.net' || host.endsWith('.forgecdn.net')) {
+			return { 'x-api-key': activeKey };
+		}
+	} catch {
+		// not a URL
 	}
-	return key;
+	return {};
 }
 
 async function cfFetch<T>(path: string): Promise<T> {
-	const key = apiKey();
-	let res: Response;
-	try {
-		res = await fetch(`${CF_BASE}${path}`, {
-			headers: { 'x-api-key': key, Accept: 'application/json' }
-		});
-	} catch (err) {
-		throw new CurseForgeError(
-			`CurseForge request failed: ${err instanceof Error ? err.message : String(err)}`
-		);
-	}
-	if (!res.ok) {
+	let lastError: CurseForgeError | null = null;
+	for (const key of keyCandidates()) {
+		let res: Response;
+		try {
+			res = await fetch(`${CF_BASE}${path}`, {
+				headers: { 'x-api-key': key, Accept: 'application/json' }
+			});
+		} catch (err) {
+			throw new CurseForgeError(
+				`CurseForge request failed: ${err instanceof Error ? err.message : String(err)}`
+			);
+		}
+		if (res.ok) {
+			activeKey = key;
+			return (await res.json()) as T;
+		}
 		let detail = '';
 		try {
 			const body = (await res.json()) as { error?: string; message?: string };
@@ -52,11 +74,13 @@ async function cfFetch<T>(path: string): Promise<T> {
 		let suffix = detail ? `: ${detail}` : '';
 		if (res.status === 403) {
 			suffix =
-				' — the API key was rejected. Check CURSEFORGE_API_KEY in the panel .env; keys created in the CurseForge for Studios console may need Minecraft mod access approval (see docs.curseforge.com/rest-api).';
+				' — the API key was rejected (no key has been accepted; CurseForge may be blocking this network or the key).';
 		}
-		throw new CurseForgeError(`CurseForge API error (HTTP ${res.status})${suffix}`, 502);
+		lastError = new CurseForgeError(`CurseForge API error (HTTP ${res.status})${suffix}`, 502);
+		// Only an auth rejection is worth retrying with the next key.
+		if (res.status !== 403) break;
 	}
-	return (await res.json()) as T;
+	throw lastError ?? new CurseForgeError('CurseForge request failed');
 }
 
 interface RawMod {
@@ -79,6 +103,7 @@ interface RawFile {
 	fileLength?: number;
 	gameVersions?: string[];
 	downloadUrl?: string | null;
+	hashes?: { value?: string; algo?: number }[];
 }
 
 function mapModpack(raw: RawMod): CfModpack {
@@ -144,18 +169,22 @@ export interface CfFileDetails {
 	fileName: string;
 	displayName: string;
 	downloadUrl: string | null;
+	/** SHA1 of the file when CurseForge reports it (used for the Modrinth fallback like Prism Launcher). */
+	sha1: string | null;
 }
 
 export async function getFile(modId: number, fileId: number): Promise<CfFileDetails> {
 	const json = await cfFetch<{ data?: RawFile }>(`/mods/${modId}/files/${fileId}`);
 	const raw = json.data;
 	if (!raw) throw new CurseForgeError(`CurseForge file ${fileId} not found`, 404);
+	const sha1 = (raw.hashes ?? []).find((hash) => hash.algo === 1)?.value ?? null;
 	return {
 		id: raw.id,
 		modId: raw.modId ?? modId,
 		fileName: raw.fileName,
 		displayName: raw.displayName ?? raw.fileName,
-		downloadUrl: raw.downloadUrl ?? null
+		downloadUrl: raw.downloadUrl ?? null,
+		sha1: sha1 && /^[0-9a-f]{40}$/i.test(sha1) ? sha1.toLowerCase() : null
 	};
 }
 

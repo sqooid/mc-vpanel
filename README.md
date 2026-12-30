@@ -19,7 +19,7 @@ Copy `.env.example` to `.env` (loaded by both `vite dev` and the built server):
 
 - `MC_SERVERS_DIR` — root of server instances, default `../servers` relative to the panel directory
 - `JAVA_BIN` — Java executable, default `java`
-- `CURSEFORGE_API_KEY` — CurseForge API key for the modpack browser (https://console.curseforge.com)
+- `CURSEFORGE_API_KEY` — optional override for the CurseForge API key. By default the panel uses the same approach as Prism Launcher: Prism's publicly published client API key (from its CMakeLists.txt) with the `x-api-key` header on both `api.curseforge.com` and `forgecdn.net` downloads. If a configured key is rejected with 403, the panel retries with the built-in Prism key. (CurseForge's terms note Prism's key is issued specifically for Prism Launcher — for a long-term/public deployment, apply for your own key at https://docs.curseforge.com/rest-api.)
 
 ## Layout
 
@@ -54,5 +54,5 @@ src/lib/components/ui/              shadcn-svelte components
 - **Backups**: manual "Backup now", cron schedule (5-field cron via croner), before-startup and after-shutdown backups, retention count, download/delete. Archives `tar.gz` of worlds/mods/configs; skips `libraries`, `logs`, `cache`, `backups`.
 - **Files**: directory browser, upload/download, rename/delete/mkdir, and a VS Code-style CodeMirror editor (syntax highlighting for json/js/xml/properties/toml/yaml/sh, Ctrl+S save, dark/light aware).
 - **server.properties**: grouped form UI for common settings (gameplay, world, network, whitelist, RCON...), plus editable "other properties" for unknown/modded keys; the port is managed from Settings.
-- **Modpacks**: CurseForge modpack browser during server creation (and from the Modpacks tab). Downloads the pack, extracts overrides, derives loader/Minecraft version from the manifest, downloads mods automatically; mods the API does not allow downloading are listed with CurseForge links and upload inputs (stored into `mods/<filename>`).
+- **Modpacks**: CurseForge modpack browser during server creation (and from the Modpacks tab). Downloads the pack, extracts overrides, derives loader/Minecraft version from the manifest, downloads mods automatically (with `x-api-key` on forgecdn.net downloads); mods without a CurseForge download URL are looked up on Modrinth by SHA1 like Prism Launcher's blocked-mod fallback, and anything still unresolved is listed with CurseForge links and upload inputs (stored into `mods/<filename>`).
 - **Lifecycle**: manage a user-level systemd unit `mc-panel.service` (create, edit unit text, enable/disable at boot, start/stop/restart, remove) and toggle per-server auto-start (servers start with the panel; orphaned server processes from a previous panel run are stopped on panel startup).

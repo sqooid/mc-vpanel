@@ -6,7 +6,13 @@ import { pipeline } from 'node:stream/promises';
 import type { ReadableStream as WebReadableStream } from 'node:stream/web';
 import { unzipSync } from 'fflate';
 import type { Loader, ManualMod, ModpackConfig } from '#lib/types.js';
-import { getFile, getModInfo, resolveDownloadUrl } from './curseforge.js';
+import {
+	forgeCdnHeaders,
+	getFile,
+	getModInfo,
+	resolveDownloadUrl,
+	type CfFileDetails
+} from './curseforge.js';
 import { instanceDir, readInstance, updateInstance } from './instances.js';
 import { logSystem } from './process.js';
 
@@ -36,7 +42,7 @@ async function exists(target: string): Promise<boolean> {
 }
 
 async function downloadToFile(url: string, dest: string): Promise<void> {
-	const res = await fetch(url, { redirect: 'follow' });
+	const res = await fetch(url, { redirect: 'follow', headers: forgeCdnHeaders(url) });
 	if (!res.ok || !res.body) throw new Error(`Download failed (HTTP ${res.status})`);
 	await fs.mkdir(path.dirname(dest), { recursive: true });
 	const tmp = `${dest}.part`;
@@ -45,6 +51,34 @@ async function downloadToFile(url: string, dest: string): Promise<void> {
 		createWriteStream(tmp)
 	);
 	await fs.rename(tmp, dest);
+}
+
+/** Prism Launcher also falls back to Modrinth for CurseForge files without a download URL (by SHA1). */
+async function lookupModrinthBySha1(hashes: string[]): Promise<Record<string, { url: string }>> {
+	if (hashes.length === 0) return {};
+	try {
+		const res = await fetch('https://api.modrinth.com/v2/version_files', {
+			method: 'POST',
+			headers: {
+				'content-type': 'application/json',
+				'user-agent': 'mc-panel/1.0 (self-hosted minecraft server panel)'
+			},
+			body: JSON.stringify({ hashes, algorithm: 'sha1' })
+		});
+		if (!res.ok) return {};
+		const data = (await res.json()) as Record<
+			string,
+			{ files?: { url?: string; primary?: boolean }[] }
+		>;
+		const found: Record<string, { url: string }> = {};
+		for (const [hash, version] of Object.entries(data)) {
+			const file = version.files?.find((entry) => entry.primary) ?? version.files?.[0];
+			if (file?.url) found[hash] = { url: file.url };
+		}
+		return found;
+	} catch {
+		return {};
+	}
 }
 
 function parseLoader(loaderId: string): { loader: Loader; version: string } | null {
@@ -149,9 +183,33 @@ async function installModpack(name: string, modId: number, fileId: number): Prom
 		await fs.mkdir(modsDir, { recursive: true });
 		const manual: ManualMod[] = [];
 		const queue = [...files];
+		const fallbackCandidates: {
+			entry: { projectID: number; fileID: number };
+			detail: CfFileDetails;
+		}[] = [];
 		let downloaded = 0;
 		let failed = 0;
 		let processed = 0;
+		let fallbackResolved = 0;
+
+		const registerManual = async (
+			entry: { projectID: number; fileID: number },
+			fileName: string
+		) => {
+			const info = await getModInfo(entry.projectID).catch(() => ({
+				name: `Project ${entry.projectID}`,
+				websiteUrl: `https://www.curseforge.com/projects/${entry.projectID}`
+			}));
+			const safeName = path.basename(fileName);
+			manual.push({
+				projectId: entry.projectID,
+				fileId: entry.fileID,
+				name: info.name,
+				fileName: safeName,
+				url: `${info.websiteUrl}/files/${entry.fileID}`
+			});
+			log(`Manual download required: ${info.name} (${safeName})`);
+		};
 
 		const worker = async () => {
 			while (queue.length > 0) {
@@ -166,31 +224,16 @@ async function installModpack(name: string, modId: number, fileId: number): Prom
 						const dest = path.join(modsDir, path.basename(detail.fileName));
 						if (!(await exists(dest))) await downloadToFile(downloadUrl, dest);
 						downloaded += 1;
+					} else if (detail.sha1) {
+						fallbackCandidates.push({ entry, detail });
 					} else {
-						const info = await getModInfo(entry.projectID).catch(() => ({
-							name: `Project ${entry.projectID}`,
-							websiteUrl: `https://www.curseforge.com/projects/${entry.projectID}`
-						}));
-						manual.push({
-							projectId: entry.projectID,
-							fileId: entry.fileID,
-							name: info.name,
-							fileName: path.basename(detail.fileName),
-							url: `${info.websiteUrl}/files/${entry.fileID}`
-						});
-						log(`Manual download required: ${info.name} (${detail.fileName})`);
+						await registerManual(entry, detail.fileName);
 					}
 				} catch (err) {
 					failed += 1;
 					const message = err instanceof Error ? err.message : String(err);
 					log(`Failed ${entry.projectID}/${entry.fileID}: ${message}`);
-					manual.push({
-						projectId: entry.projectID,
-						fileId: entry.fileID,
-						name: `Project ${entry.projectID}`,
-						fileName: `mod-${entry.fileID}.jar`,
-						url: `https://www.curseforge.com/projects/${entry.projectID}/files/${entry.fileID}`
-					});
+					await registerManual(entry, `mod-${entry.fileID}.jar`);
 				}
 				processed += 1;
 				if (processed % 10 === 0) log(`Progress: ${processed}/${files.length}`);
@@ -200,6 +243,42 @@ async function installModpack(name: string, modId: number, fileId: number): Prom
 		await Promise.all(
 			Array.from({ length: Math.max(1, Math.min(4, files.length)) }, () => worker())
 		);
+
+		if (fallbackCandidates.length > 0) {
+			log(
+				`${fallbackCandidates.length} mods have no CurseForge download link; trying Modrinth fallback by SHA1…`
+			);
+			const hashes = [
+				...new Set(
+					fallbackCandidates
+						.map((candidate) => candidate.detail.sha1)
+						.filter((hash): hash is string => Boolean(hash))
+				)
+			];
+			const found = await lookupModrinthBySha1(hashes);
+			for (const candidate of fallbackCandidates) {
+				const match = candidate.detail.sha1 ? found[candidate.detail.sha1] : undefined;
+				if (match) {
+					try {
+						const dest = path.join(modsDir, path.basename(candidate.detail.fileName));
+						if (!(await exists(dest))) await downloadToFile(match.url, dest);
+						downloaded += 1;
+						fallbackResolved += 1;
+						continue;
+					} catch (err) {
+						failed += 1;
+						log(
+							`Modrinth fallback download failed for ${candidate.detail.fileName}: ${
+								err instanceof Error ? err.message : String(err)
+							}`
+						);
+					}
+				}
+				await registerManual(candidate.entry, candidate.detail.fileName);
+			}
+			if (fallbackResolved > 0) log(`Modrinth fallback downloaded ${fallbackResolved} mods`);
+		}
+
 		manual.sort((a, b) => a.name.localeCompare(b.name));
 		const done: ModpackConfig = {
 			...base,
