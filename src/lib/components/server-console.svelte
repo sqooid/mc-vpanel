@@ -1,7 +1,8 @@
 <script lang="ts">
-	import { tick } from 'svelte';
+	import { onMount, tick } from 'svelte';
 	import { toast } from 'svelte-sonner';
 	import ArrowDownIcon from '@lucide/svelte/icons/arrow-down';
+	import { registerAgentContext } from '#lib/agent-context.svelte.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import type { LogLine, RuntimeSnapshot, RuntimeState } from '#lib/types.js';
 
@@ -82,6 +83,22 @@
 		if (!viewport) return;
 		viewport.scrollTop = viewport.scrollHeight;
 	}
+
+	onMount(() =>
+		registerAgentContext({
+			id: 'console',
+			label: 'Console tail',
+			get: () => {
+				if (lines.length === 0) return null;
+				const tail = lines.slice(-80);
+				return {
+					kind: 'console',
+					label: `Console tail (${tail.length} lines, ${status})`,
+					text: `Console status: ${status}\n${tail.map((line) => line.line).join('\n')}`
+				};
+			}
+		})
+	);
 
 	let viewLines = $derived(
 		lines.map((line) => {

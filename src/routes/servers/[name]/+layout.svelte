@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { page } from '$app/state';
+	import ServerAgent from '#lib/components/server-agent.svelte';
 	import ServerControls from '#lib/components/server-controls.svelte';
 	import { cn } from '#lib/utils.js';
 	import type { LayoutProps } from './$types';
@@ -42,5 +43,7 @@
 		</a>
 	{/each}
 </nav>
+
+<ServerAgent name={data.instance.name} />
 
 {@render children()}

@@ -18,6 +18,7 @@
 	import * as Dialog from '#lib/components/ui/dialog/index.js';
 	import { Input } from '#lib/components/ui/input/index.js';
 	import { Label } from '#lib/components/ui/label/index.js';
+	import { registerAgentContext } from '#lib/agent-context.svelte.js';
 	import FileEditor from '#lib/components/file-editor.svelte';
 	import type { FileEntry } from '#lib/types.js';
 	import { cn } from '#lib/utils.js';
@@ -241,6 +242,20 @@
 
 	onMount(() => {
 		void refresh('');
+		return registerAgentContext({
+			id: 'files',
+			label: 'Open file',
+			get: () => {
+				if (!selectedPath) return null;
+				return {
+					kind: 'file',
+					label: `File: ${selectedPath}${dirty ? ' (unsaved)' : ''}`,
+					text: `Directory: ${currentDir || '/'}\nFile: ${selectedPath}${
+						dirty ? ' (unsaved changes in editor)' : ''
+					}\n\n${content.slice(0, 12000)}`
+				};
+			}
+		});
 	});
 </script>
 

@@ -103,6 +103,11 @@ export interface LogLine {
 	source: LogSource;
 }
 
+export interface StartupFailure {
+	at: string;
+	reason: string;
+}
+
 export interface RuntimeState {
 	name: string;
 	status: ServerStatus;
@@ -118,6 +123,8 @@ export interface RuntimeState {
 	startupMs: number | null;
 	/** Last requested stop duration: stop request → process exit. */
 	stopMs: number | null;
+	/** Set when the server exited or errored before ever becoming ready; cleared on next start/Done. */
+	startupFailure: StartupFailure | null;
 }
 
 export interface OpenAiSettings {
@@ -139,6 +146,58 @@ export interface PublicGlobalSettings {
 		model: string;
 		hasApiKey: boolean;
 	};
+}
+
+export interface AgentContextItem {
+	kind: string;
+	label: string;
+	text: string;
+}
+
+export interface AgentUserMessage {
+	id: string;
+	role: 'user';
+	text: string;
+	ts: string;
+	contextLabels?: string[];
+}
+
+export interface AgentAssistantMessage {
+	id: string;
+	role: 'assistant';
+	text: string;
+	ts: string;
+	streaming?: boolean;
+	error?: boolean;
+}
+
+export interface AgentToolMessage {
+	id: string;
+	role: 'tool';
+	toolName: string;
+	label: string;
+	args: unknown;
+	status: 'running' | 'done' | 'error' | 'denied';
+	result?: string;
+	ts: string;
+}
+
+export type AgentMessage = AgentUserMessage | AgentAssistantMessage | AgentToolMessage;
+
+export interface AgentApproval {
+	id: string;
+	toolName: string;
+	label: string;
+	args: unknown;
+}
+
+export interface AgentSnapshot {
+	configured: boolean;
+	model: string | null;
+	status: 'idle' | 'running';
+	transcript: AgentMessage[];
+	pendingApproval: AgentApproval | null;
+	error: string | null;
 }
 
 export interface ServerMetrics {

@@ -6,6 +6,7 @@
 	import PackageIcon from '@lucide/svelte/icons/package';
 	import Trash2Icon from '@lucide/svelte/icons/trash-2';
 	import UploadIcon from '@lucide/svelte/icons/upload';
+	import { registerAgentContext } from '#lib/agent-context.svelte.js';
 	import * as AlertDialog from '#lib/components/ui/alert-dialog/index.js';
 	import { Badge } from '#lib/components/ui/badge/index.js';
 	import { Button, buttonVariants } from '#lib/components/ui/button/index.js';
@@ -54,7 +55,36 @@
 			const busy = active || modpack?.status === 'pending' || modpack?.status === 'downloading';
 			if (busy) void load();
 		}, 2000);
-		return () => clearInterval(timer);
+		const unregister = registerAgentContext({
+			id: 'modpack',
+			label: 'Modpack status',
+			get: () => {
+				if (!loaded) return null;
+				return {
+					kind: 'modpack',
+					label: modpack ? `Modpack: ${modpack.name}` : 'Modpack status',
+					text: JSON.stringify({
+						modpack: modpack
+							? {
+									name: modpack.name,
+									version: modpack.versionName,
+									status: modpack.status,
+									error: modpack.error,
+									manualRemaining: modpack.manual.filter(
+										(entry) => !modpack?.uploaded.includes(entry.fileName)
+									).length,
+									modCount: modpack.mods.length
+								}
+							: null,
+						extraModCount: extraMods.length
+					})
+				};
+			}
+		});
+		return () => {
+			clearInterval(timer);
+			unregister();
+		};
 	});
 
 	async function install(event: SubmitEvent) {

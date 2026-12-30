@@ -5,6 +5,7 @@
 	import RefreshCwIcon from '@lucide/svelte/icons/refresh-cw';
 	import SaveIcon from '@lucide/svelte/icons/save';
 	import Trash2Icon from '@lucide/svelte/icons/trash-2';
+	import { registerAgentContext } from '#lib/agent-context.svelte.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import * as Card from '#lib/components/ui/card/index.js';
 	import { Input } from '#lib/components/ui/input/index.js';
@@ -54,6 +55,19 @@
 
 	onMount(() => {
 		void load();
+		return registerAgentContext({
+			id: 'properties',
+			label: 'server.properties',
+			get: () => {
+				if (!loaded) return null;
+				const extra = Object.fromEntries(extras.map((entry) => [entry.key, entry.value]));
+				return {
+					kind: 'properties',
+					label: 'server.properties',
+					text: JSON.stringify({ ...values, ...extra }, null, 1)
+				};
+			}
+		});
 	});
 
 	async function save(event: SubmitEvent) {

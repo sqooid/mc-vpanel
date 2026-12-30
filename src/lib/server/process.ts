@@ -108,6 +108,7 @@ interface Runtime {
 	stoppedAt: string | null;
 	startupMs: number | null;
 	stopMs: number | null;
+	startupFailure: RuntimeState['startupFailure'];
 	cpuSample: { ticks: number; at: number } | null;
 	logListeners: Set<LogListener>;
 	stateListeners: Set<StateListener>;
@@ -143,6 +144,7 @@ function runtimeFor(name: string): Runtime {
 			stoppedAt: null,
 			startupMs: null,
 			stopMs: null,
+			startupFailure: null,
 			cpuSample: null,
 			logListeners: new Set(),
 			stateListeners: new Set()
@@ -164,6 +166,7 @@ function appendLog(rt: Runtime, line: string, source: LogSource): void {
 	) {
 		rt.startupMs = Date.now() - rt.launchAt;
 		rt.launchAt = null;
+		rt.startupFailure = null;
 		emitState(rt);
 	}
 	for (const listener of rt.logListeners) listener(entry);
@@ -180,7 +183,8 @@ function stateOf(rt: Runtime): RuntimeState {
 		restarts: rt.restartCount,
 		restartAt: rt.restartTimer ? rt.restartAt : null,
 		startupMs: rt.startupMs,
-		stopMs: rt.stopMs
+		stopMs: rt.stopMs,
+		startupFailure: rt.startupFailure ?? null
 	};
 }
 
@@ -314,6 +318,17 @@ function attachStream(rt: Runtime, stream: NodeJS.ReadableStream | null, source:
 	});
 }
 
+function lastErrorLine(rt: Runtime): string | null {
+	const logs = rt.logs;
+	for (let i = logs.length - 1; i >= Math.max(0, logs.length - 80); i--) {
+		const line = logs[i].line.trim();
+		if (line && /\b(ERROR|FATAL|SEVERE)\b|Exception|NoClassDefFoundError|ClassNotFoundException/i.test(line)) {
+			return line.length > 220 ? `${line.slice(0, 220)}…` : line;
+		}
+	}
+	return null;
+}
+
 function flushPartial(rt: Runtime): void {
 	for (const source of ['stdout', 'stderr'] as const) {
 		const rest = rt.partial.get(source);
@@ -388,6 +403,11 @@ export async function startServer(name: string, opts: { auto?: boolean } = {}): 
 	rt.stopping = false;
 	rt.status = 'starting';
 	rt.exitCode = null;
+	rt.startupFailure = null;
+	rt.startupMs = null;
+	rt.launchAt = null;
+	rt.stopStartedAt = null;
+	rt.cpuSample = null;
 	emitState(rt);
 
 	try {
@@ -418,7 +438,6 @@ export async function startServer(name: string, opts: { auto?: boolean } = {}): 
 		let spawned = false;
 		rt.process = child;
 		rt.pid = child.pid ?? null;
-		if (child.pid) await fs.writeFile(path.join(dir, PID_FILE), String(child.pid)).catch(() => {});
 		const spawnedAt = Date.now();
 		rt.startedAt = new Date(spawnedAt).toISOString();
 		rt.launchAt = spawnedAt;
@@ -438,6 +457,10 @@ export async function startServer(name: string, opts: { auto?: boolean } = {}): 
 		child.on('error', (err) => {
 			if (!spawned) {
 				appendLog(rt, `Failed to start process: ${err.message}`, 'system');
+				rt.startupFailure = {
+					at: new Date().toISOString(),
+					reason: `Failed to start process: ${err.message}`
+				};
 				void clearPidFile(dir);
 				if (rt.process === child) {
 					rt.process = null;
@@ -462,6 +485,15 @@ export async function startServer(name: string, opts: { auto?: boolean } = {}): 
 			if (graceful && rt.stopStartedAt !== null) {
 				rt.stopMs = Date.now() - rt.stopStartedAt;
 			}
+			if (!graceful && rt.startupMs === null) {
+				const detail = lastErrorLine(rt);
+				rt.startupFailure = {
+					at: new Date().toISOString(),
+					reason: `Exited before becoming ready (exit code ${code ?? 'null'}${
+						signal ? `, signal ${signal}` : ''
+					})${detail ? `: ${detail}` : ''}`
+				};
+			}
 			rt.stopStartedAt = null;
 			rt.launchAt = null;
 			rt.cpuSample = null;
@@ -477,12 +509,18 @@ export async function startServer(name: string, opts: { auto?: boolean } = {}): 
 			emitState(rt);
 			if (!graceful) void scheduleRestart(name, rt);
 		});
+		// Persist the pid only after exit/error listeners are attached, so an instant exit isn't missed.
+		if (child.pid) await fs.writeFile(path.join(dir, PID_FILE), String(child.pid)).catch(() => {});
 	} catch (err) {
 		const message = err instanceof Error ? err.message : String(err);
 		appendLog(rt, `Failed to start: ${message}`, 'system');
 		rt.status = 'crashed';
 		rt.process = null;
 		rt.pid = null;
+		rt.startupFailure = {
+			at: new Date().toISOString(),
+			reason: `Failed to start: ${message}`
+		};
 		emitState(rt);
 	}
 }

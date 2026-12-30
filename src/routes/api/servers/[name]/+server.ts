@@ -1,4 +1,5 @@
 import { json } from '@sveltejs/kit';
+import { disposeAgent } from '#lib/server/agent.js';
 import { isValidCron, syncBackupScheduler } from '#lib/server/backups.js';
 import { deleteInstance, InstanceError, readInstance, updateInstance } from '#lib/server/instances.js';
 import { forgetRuntime } from '#lib/server/process.js';
@@ -41,6 +42,7 @@ export const DELETE: RequestHandler = async ({ params, url }) => {
 		if (url.searchParams.get('confirm') !== params.name) {
 			return json({ error: 'Pass ?confirm=<name> to delete a server' }, { status: 400 });
 		}
+		await disposeAgent(params.name);
 		await forgetRuntime(params.name);
 		await deleteInstance(params.name);
 		await syncBackupScheduler();

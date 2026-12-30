@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
+	import { registerAgentContext } from '#lib/agent-context.svelte.js';
 	import type { ServerMetrics } from '#lib/types.js';
 
 	let { name }: { name: string } = $props();
@@ -16,6 +17,17 @@
 			failing = true;
 		}
 	}
+
+	onMount(() =>
+		registerAgentContext({
+			id: 'metrics',
+			label: 'Metrics',
+			get: () =>
+				metrics
+					? { kind: 'metrics', label: 'Server metrics', text: JSON.stringify(metrics) }
+					: null
+		})
+	);
 
 	onMount(() => {
 		let timer: number | null = null;
