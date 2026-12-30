@@ -14,30 +14,61 @@
 	let follow = $state(true);
 	let viewport: HTMLDivElement | undefined = $state();
 
+	const MAX_LINES = 2000;
+	const FLUSH_MS = 80;
+	let pending: LogLine[] = [];
+	let flushTimer: number | null = null;
+	let lastSeq = 0;
+
+	function scrollToBottom() {
+		void tick().then(() => {
+			if (viewport && follow) viewport.scrollTop = viewport.scrollHeight;
+		});
+	}
+
+	function flushPending() {
+		flushTimer = null;
+		if (pending.length === 0) return;
+		const batch = pending;
+		pending = [];
+		const next = lines.concat(batch);
+		lines = next.length > MAX_LINES ? next.slice(next.length - MAX_LINES) : next;
+		if (follow) scrollToBottom();
+	}
+
+	function enqueueLine(line: LogLine) {
+		if (line.seq <= lastSeq) return;
+		lastSeq = line.seq;
+		pending.push(line);
+		if (!flushTimer) flushTimer = window.setTimeout(flushPending, FLUSH_MS);
+	}
+
 	$effect(() => {
 		const source = new EventSource(`/api/servers/${encodeURIComponent(name)}/console/stream`);
 		source.addEventListener('snapshot', (event) => {
 			const snap = JSON.parse(event.data) as RuntimeSnapshot;
 			lines = snap.logs;
+			lastSeq = snap.logs.length > 0 ? snap.logs[snap.logs.length - 1].seq : 0;
+			pending = [];
 			status = snap.status;
 			follow = true;
+			scrollToBottom();
 		});
-		source.addEventListener('log', (event) => {
-			const line = JSON.parse(event.data) as LogLine;
-			const last = lines.length > 0 ? lines[lines.length - 1].seq : 0;
-			if (line.seq > last) lines = [...lines.slice(-(1999)), line];
+		source.addEventListener('logs', (event) => {
+			const batch = JSON.parse(event.data) as LogLine[];
+			for (const line of batch) enqueueLine(line);
 		});
 		source.addEventListener('state', (event) => {
 			status = (JSON.parse(event.data) as RuntimeState).status;
 		});
-		return () => source.close();
-	});
-
-	$effect(() => {
-		if (!follow || lines.length === 0) return;
-		void tick().then(() => {
-			if (viewport && follow) viewport.scrollTop = viewport.scrollHeight;
-		});
+		return () => {
+			source.close();
+			if (flushTimer) {
+				window.clearTimeout(flushTimer);
+				flushTimer = null;
+			}
+			pending = [];
+		};
 	});
 
 	function onScroll() {
