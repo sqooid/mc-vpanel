@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
+	import CheckIcon from '@lucide/svelte/icons/check';
 	import SearchIcon from '@lucide/svelte/icons/search';
 	import { Badge } from '#lib/components/ui/badge/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
@@ -116,7 +117,9 @@
 					type="button"
 					class={cn(
 						'flex w-full min-w-0 cursor-pointer items-center gap-3 rounded px-2 py-1.5 text-left transition-colors',
-						selectedMod?.id === mod.id ? 'bg-accent text-accent-foreground' : 'hover:bg-muted'
+						selectedMod?.id === mod.id
+							? 'bg-primary/15 text-foreground ring-primary/50 ring-1 ring-inset'
+							: 'hover:bg-muted'
 					)}
 					onclick={() => selectMod(mod)}
 				>
@@ -131,6 +134,9 @@
 							{mod.summary}
 						</div>
 					</div>
+					{#if selectedMod?.id === mod.id}
+						<CheckIcon class="text-primary size-4 shrink-0" />
+					{/if}
 					<span class="text-muted-foreground shrink-0 text-[10px]">
 						{formatCount(mod.downloadCount)}
 					</span>
@@ -158,7 +164,9 @@
 							type="button"
 							class={cn(
 								'flex w-full min-w-0 cursor-pointer items-center gap-2 rounded px-2 py-1.5 text-left text-sm transition-colors',
-								selectedFileId === file.id ? 'bg-accent text-accent-foreground' : 'hover:bg-muted'
+								selectedFileId === file.id
+									? 'bg-primary/15 text-foreground ring-primary/50 ring-1 ring-inset'
+									: 'hover:bg-muted'
 							)}
 							onclick={() => (selectedFileId = file.id)}
 						>
@@ -172,6 +180,9 @@
 							<span class="text-muted-foreground shrink-0 text-[10px]">
 								{formatDate(file.fileDate)}
 							</span>
+							{#if selectedFileId === file.id}
+								<CheckIcon class="text-primary size-4 shrink-0" />
+							{/if}
 						</button>
 					{/each}
 				</div>
