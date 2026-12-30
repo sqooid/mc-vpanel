@@ -62,6 +62,16 @@ function runInstaller(
 	return promise;
 }
 
+/** Run a server installer jar (bundled by modpacks such as CurseForge server packs) with `--installServer`. */
+export function runServerInstaller(
+	java: string,
+	dir: string,
+	installerJar: string,
+	log: LogFn
+): Promise<void> {
+	return runInstaller(java, dir, installerJar, ['--installServer'], log);
+}
+
 /** Look for `libraries/<group>/<artifact>/<version>/unix_args.txt` and return an `@file` arg. */
 async function findArgFile(dir: string, artifactDir: string): Promise<string | null> {
 	let entries;

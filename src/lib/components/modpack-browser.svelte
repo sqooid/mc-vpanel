@@ -174,6 +174,14 @@
 							<span class="text-muted-foreground hidden max-w-28 shrink-0 truncate text-[10px] sm:inline-block">
 								{mcVersions(file).slice(0, 3).join(', ')}
 							</span>
+							{#if file.serverPackFileId !== null}
+								<span
+									class="text-primary shrink-0 text-[10px] font-medium"
+									title="Installs the server pack published with this version"
+								>
+									server pack
+								</span>
+							{/if}
 							<Badge variant="outline" class="shrink-0 text-[10px]">
 								{releaseLabel(file.releaseType)}
 							</Badge>

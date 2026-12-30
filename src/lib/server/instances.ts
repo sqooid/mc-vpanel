@@ -96,7 +96,8 @@ function normalizeModpack(raw: unknown): ModpackConfig | null {
 			: [],
 		mods: Array.isArray(r.mods)
 			? r.mods.filter((name): name is string => typeof name === 'string')
-			: []
+			: [],
+		serverPack: r.serverPack === true
 	};
 }
 

@@ -15,8 +15,10 @@ import {
 } from './curseforge.js';
 import { FileError } from './files.js';
 import { instanceDir, readInstance, updateInstance } from './instances.js';
-import { INSTANCE_CONFIG_FILE } from './paths.js';
+import { runServerInstaller } from './jars.js';
+import { INSTANCE_CONFIG_FILE, JAVA_BIN } from './paths.js';
 import { logSystem } from './process.js';
+import { updateProperties } from './properties.js';
 
 interface Manifest {
 	minecraft?: {
@@ -91,6 +93,90 @@ function parseLoader(loaderId: string): { loader: Loader; version: string } | nu
 	return { loader: name, version: match[2] };
 }
 
+/** Launcher scripts/docs shipped in server packs that the panel does not need. */
+const PACK_SKIP_FILES: Record<string, true> = {
+	'Install.bat': true,
+	'Install.sh': true,
+	'settings.bat': true,
+	'settings.sh': true,
+	'README.txt': true,
+	'README_Troubleshooting_tips.txt': true
+};
+
+interface ServerArchiveInfo {
+	installerJar: string | null;
+	loader: Loader | null;
+	mcVersion: string | null;
+	loaderVersion: string | null;
+}
+
+function inspectServerArchive(
+	zip: Record<string, Uint8Array>,
+	gameVersions: string[]
+): ServerArchiveInfo {
+	let installerJar: string | null = null;
+	const settings = zip['settings.sh'];
+	if (settings) {
+		const match = /INSTALL_JAR=["']?([^"'\s]+)["']?/.exec(
+			Buffer.from(settings).toString('utf8')
+		);
+		if (match?.[1] && zip[match[1]]) installerJar = match[1];
+	}
+	if (!installerJar) {
+		installerJar =
+			Object.keys(zip).find(
+				(entry) => !entry.includes('/') && /installer\.jar$/i.test(entry)
+			) ?? null;
+	}
+	let loader: Loader | null = null;
+	let loaderVersion: string | null = null;
+	let mcVersion: string | null = null;
+	if (installerJar) {
+		const forge = /^forge-(.+?)-(.+?)-installer\.jar$/i.exec(installerJar);
+		if (forge) {
+			loader = 'forge';
+			mcVersion = forge[1];
+			loaderVersion = forge[2];
+		}
+		const neo = /^neoforge-(.+?)-installer\.jar$/i.exec(installerJar);
+		if (neo) {
+			loader = 'neoforge';
+			loaderVersion = neo[1];
+		}
+	}
+	mcVersion ??= gameVersions.find((v) => /^\d+(\.\d+)+$/.test(v)) ?? null;
+	if (!loader) {
+		const matched = gameVersions.find((v) => /^(forge|neoforge|fabric)$/i.test(v));
+		if (matched) loader = matched.toLowerCase() as Loader;
+	}
+	return { installerJar, loader, mcVersion, loaderVersion };
+}
+
+/** Extract a ready-to-run server distribution into the instance dir. Returns the modpack's mod files. */
+async function extractServerPack(
+	dir: string,
+	zip: Record<string, Uint8Array>
+): Promise<{ extracted: number; trackedMods: Set<string> }> {
+	let extracted = 0;
+	const trackedMods = new Set<string>();
+	for (const [entryPath, data] of Object.entries(zip)) {
+		if (entryPath.endsWith('/')) continue;
+		const rel = entryPath.replace(/\\/g, '/').replace(/^\/+/, '');
+		const segments = rel.split('/');
+		if (!rel || segments.includes('..') || segments.includes('')) continue;
+		if (PACK_SKIP_FILES[rel] || rel === INSTANCE_CONFIG_FILE || rel === '.modpack.zip') continue;
+		if (rel === '.panel.pid' || rel.startsWith('.panel') || rel === 'eula.txt') continue;
+		const dest = path.join(dir, rel);
+		await fs.mkdir(path.dirname(dest), { recursive: true });
+		await fs.writeFile(dest, data);
+		extracted += 1;
+		if (segments.length === 2 && segments[0] === 'mods' && /\.jar$/i.test(segments[1])) {
+			trackedMods.add(segments[1]);
+		}
+	}
+	return { extracted, trackedMods };
+}
+
 async function writeErrorState(name: string, modId: number, fileId: number, message: string) {
 	try {
 		const { config } = await readInstance(name);
@@ -106,7 +192,8 @@ async function writeErrorState(name: string, modId: number, fileId: number, mess
 			installedAt: previous?.installedAt ?? null,
 			manual: previous?.manual ?? [],
 			uploaded: previous?.uploaded ?? [],
-			mods: previous?.mods ?? []
+			mods: previous?.mods ?? [],
+			serverPack: previous?.serverPack ?? false
 		};
 		await updateInstance(name, { modpack: next });
 	} catch {
@@ -118,38 +205,112 @@ async function installModpack(name: string, modId: number, fileId: number): Prom
 	const dir = instanceDir(name);
 	const log = (line: string) => logSystem(name, `[modpack] ${line}`);
 	try {
+		const initial = await readInstance(name);
+		const previousMods = initial.config.modpack?.mods ?? [];
 		log('Fetching modpack details from CurseForge…');
 		const modInfo = await getModInfo(modId);
-		const file = await getFile(modId, fileId);
+		const requested = await getFile(modId, fileId);
+		let archive = requested;
+		if (!requested.isServerPack && requested.serverPackFileId) {
+			try {
+				const serverPack = await getFile(modId, requested.serverPackFileId);
+				log(
+					`Server pack available: ${serverPack.displayName} — downloading the server pack instead of the client pack`
+				);
+				archive = serverPack;
+			} catch (err) {
+				log(
+					`Could not load server pack ${requested.serverPackFileId} (${
+						err instanceof Error ? err.message : String(err)
+					}); falling back to the selected file`
+				);
+			}
+		}
+		const usedServerPack = archive.isServerPack || archive.id !== requested.id;
 		const base: ModpackConfig = {
 			modId,
-			fileId,
+			fileId: requested.id,
 			name: modInfo.name,
-			versionName: file.displayName,
-			fileName: file.fileName,
+			versionName: requested.displayName,
+			fileName: archive.fileName,
 			status: 'downloading',
 			error: null,
 			installedAt: null,
 			manual: [],
 			uploaded: [],
-			mods: []
+			mods: [],
+			serverPack: usedServerPack
 		};
 		await updateInstance(name, { modpack: base });
 
-		const zipUrl = file.downloadUrl ?? (await resolveDownloadUrl(modId, fileId));
+		if (previousMods.length > 0) {
+			const modsDir = path.join(dir, 'mods');
+			for (const mod of previousMods) {
+				const safe = path.basename(mod);
+				await fs.rm(path.join(modsDir, safe), { force: true });
+				await fs.rm(path.join(modsDir, `${safe}.disabled`), { force: true });
+			}
+			log(`Removed ${previousMods.length} previously installed modpack mods`);
+		}
+
+		const zipUrl = archive.downloadUrl ?? (await resolveDownloadUrl(modId, archive.id));
 		if (!zipUrl) {
 			throw new Error(
-				`This modpack file is not downloadable through the CurseForge API. Download it manually from ${modInfo.websiteUrl}/files/${fileId} and upload it in the Files tab.`
+				`This modpack file is not downloadable through the CurseForge API. Download it manually from ${modInfo.websiteUrl}/files/${archive.id} and upload it in the Files tab.`
 			);
 		}
 		const zipPath = path.join(dir, '.modpack.zip');
-		log(`Downloading ${modInfo.name} ${file.displayName}…`);
+		log(`Downloading ${modInfo.name} ${archive.displayName}…`);
 		await downloadToFile(zipUrl, zipPath);
 		const zip = unzipSync(new Uint8Array(await fs.readFile(zipPath)));
 		await fs.rm(zipPath, { force: true });
 
 		const manifestRaw = zip['manifest.json'];
-		if (!manifestRaw) throw new Error('Modpack archive does not contain manifest.json');
+		if (!manifestRaw) {
+			// Ready-to-run server pack / server distribution (no CurseForge manifest inside).
+			const info = inspectServerArchive(zip, archive.gameVersions);
+			const { extracted, trackedMods } = await extractServerPack(dir, zip);
+			log(`Server archive: extracted ${extracted} files, ${trackedMods.size} server mods`);
+			const instancePatch: Record<string, unknown> = {};
+			if (info.loader) instancePatch.loader = info.loader;
+			if (info.mcVersion) instancePatch.mcVersion = info.mcVersion;
+			if (info.loaderVersion) instancePatch.loaderVersion = info.loaderVersion;
+			if (Object.keys(instancePatch).length > 0) await updateInstance(name, instancePatch);
+			await updateProperties(dir, { 'server-port': String(initial.config.port) });
+			if (info.installerJar) {
+				const installerPath = path.join(dir, info.installerJar);
+				if (await exists(installerPath)) {
+					const java = initial.config.javaPath || JAVA_BIN || 'java';
+					log(`Running bundled server installer ${info.installerJar}…`);
+					try {
+						await runServerInstaller(java, dir, info.installerJar, log);
+					} catch (err) {
+						throw new Error(
+							`Server installer ${info.installerJar} failed: ${
+								err instanceof Error ? err.message : String(err)
+							}`
+						);
+					}
+					await fs.rm(installerPath, { force: true });
+					await fs.rm(`${installerPath}.log`, { force: true });
+				}
+			} else {
+				log('No bundled server installer in archive; the loader will be installed on first start');
+			}
+			const serverDone: ModpackConfig = {
+				...base,
+				status: 'ready',
+				error: null,
+				installedAt: new Date().toISOString(),
+				manual: [],
+				uploaded: [],
+				mods: [...trackedMods].sort(),
+				serverPack: true
+			};
+			await updateInstance(name, { modpack: serverDone });
+			log(`Server pack installed: ${trackedMods.size} mods, ready to start`);
+			return;
+		}
 		const manifest = JSON.parse(Buffer.from(manifestRaw).toString('utf8')) as Manifest;
 
 		const overridesRoot = `${(manifest.overrides ?? 'overrides').replace(/\/+$/, '')}/`;

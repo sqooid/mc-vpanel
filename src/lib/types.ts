@@ -48,6 +48,8 @@ export interface ModpackConfig {
 	uploaded: string[];
 	/** Mod file names (inside mods/) that belong to the modpack. */
 	mods: string[];
+	/** True when the installed archive was the modpack's server pack / ready server distribution. */
+	serverPack: boolean;
 }
 
 export interface ExtraMod {
@@ -167,4 +169,7 @@ export interface CfModpackFile {
 	gameVersions: string[];
 	fileDate: string;
 	fileLength: number;
+	isServerPack: boolean;
+	/** File id of the server pack linked to this client file, if the author published one. */
+	serverPackFileId: number | null;
 }

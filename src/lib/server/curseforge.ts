@@ -104,6 +104,8 @@ interface RawFile {
 	gameVersions?: string[];
 	downloadUrl?: string | null;
 	hashes?: { value?: string; algo?: number }[];
+	isServerPack?: boolean;
+	serverPackFileId?: number | null;
 }
 
 function mapModpack(raw: RawMod): CfModpack {
@@ -125,7 +127,9 @@ function mapFile(raw: RawFile): CfModpackFile {
 		releaseType: raw.releaseType ?? 1,
 		gameVersions: Array.isArray(raw.gameVersions) ? raw.gameVersions : [],
 		fileDate: raw.fileDate ?? '',
-		fileLength: raw.fileLength ?? 0
+		fileLength: raw.fileLength ?? 0,
+		isServerPack: raw.isServerPack === true,
+		serverPackFileId: typeof raw.serverPackFileId === 'number' ? raw.serverPackFileId : null
 	};
 }
 
@@ -171,6 +175,9 @@ export interface CfFileDetails {
 	downloadUrl: string | null;
 	/** SHA1 of the file when CurseForge reports it (used for the Modrinth fallback like Prism Launcher). */
 	sha1: string | null;
+	isServerPack: boolean;
+	serverPackFileId: number | null;
+	gameVersions: string[];
 }
 
 export async function getFile(modId: number, fileId: number): Promise<CfFileDetails> {
@@ -184,7 +191,10 @@ export async function getFile(modId: number, fileId: number): Promise<CfFileDeta
 		fileName: raw.fileName,
 		displayName: raw.displayName ?? raw.fileName,
 		downloadUrl: raw.downloadUrl ?? null,
-		sha1: sha1 && /^[0-9a-f]{40}$/i.test(sha1) ? sha1.toLowerCase() : null
+		sha1: sha1 && /^[0-9a-f]{40}$/i.test(sha1) ? sha1.toLowerCase() : null,
+		isServerPack: raw.isServerPack === true,
+		serverPackFileId: typeof raw.serverPackFileId === 'number' ? raw.serverPackFileId : null,
+		gameVersions: Array.isArray(raw.gameVersions) ? raw.gameVersions : []
 	};
 }
 
