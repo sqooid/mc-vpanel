@@ -24,6 +24,7 @@
 	let selectedFileId = $state<number | null>(null);
 	let installing = $state(false);
 	let uploadingManual = $state(false);
+	let dragOver = $state(false);
 
 	async function load() {
 		try {
@@ -75,10 +76,14 @@
 		}
 	}
 
-	async function uploadManualFiles(event: Event) {
+	function onManualFilesSelected(event: Event) {
 		const input = event.currentTarget as HTMLInputElement;
 		const files = Array.from(input.files ?? []);
 		input.value = '';
+		void uploadManualFileList(files);
+	}
+
+	async function uploadManualFileList(files: File[]) {
 		if (files.length === 0) return;
 		uploadingManual = true;
 		let uploaded = 0;
@@ -125,6 +130,11 @@
 		return modpack?.uploaded.includes(fileName) ?? false;
 	}
 </script>
+
+<svelte:window
+	ondragover={(event) => event.preventDefault()}
+	ondrop={(event) => event.preventDefault()}
+/>
 
 <div class="grid gap-6">
 	{#if loaded && modpack}
@@ -187,7 +197,28 @@
 					</Card.Description>
 				</Card.Header>
 				<Card.Content class="grid gap-3">
-					<div class="flex flex-wrap items-center gap-3 rounded-md border border-dashed p-3">
+					<div
+						role="group"
+						aria-label="Upload manually downloaded mod files"
+						class={cn(
+							'flex flex-wrap items-center gap-3 rounded-md border border-dashed p-3 transition-colors',
+							dragOver && 'border-primary bg-primary/10'
+						)}
+						ondragover={(event) => {
+							event.preventDefault();
+							dragOver = true;
+						}}
+						ondragleave={(event) => {
+							if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
+								dragOver = false;
+							}
+						}}
+						ondrop={(event) => {
+							event.preventDefault();
+							dragOver = false;
+							void uploadManualFileList(Array.from(event.dataTransfer?.files ?? []));
+						}}
+					>
 						<label
 							class={cn(
 								buttonVariants({ size: 'sm', variant: 'default' }),
@@ -202,12 +233,13 @@
 								class="hidden"
 								multiple
 								accept=".jar,.zip"
-								onchange={uploadManualFiles}
+								onchange={onManualFilesSelected}
 							/>
 						</label>
 						<p class="text-muted-foreground text-xs">
-							Select one or more manually downloaded files. Files whose names match a mod below are
-							marked uploaded.
+							{dragOver
+								? 'Drop files to upload them to mods/.'
+								: 'Select or drag and drop manually downloaded files. Files whose names match a mod below are marked uploaded.'}
 						</p>
 					</div>
 					<div class="grid gap-2">
