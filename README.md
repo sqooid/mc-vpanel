@@ -48,7 +48,7 @@ src/lib/components/ui/              shadcn-svelte components
 
 - **Multiple instances**: subdirectories under `../servers/` (or `MC_SERVERS_DIR`), create/edit/delete from the UI; top-left dropdown switches instances and keeps the current tab.
 - **Theming**: light/dark/system mode; per-instance accent color (preset swatches or custom hex) applied to the whole UI.
-- **Console**: live SSE log stream, command input with history, Start/Stop/Restart controls and live status.
+- **Console**: live SSE log stream with log level coloring and a scroll-to-bottom button, command input with history, Start/Stop/Restart controls and live status, and a metrics bar: CPU %, RAM vs max, instance storage and free disk, last startup time, last stop time, and uptime (polled from `/proc` and `statfs`, storage cached 30 s).
 - **Server jars**: automatic download/install for vanilla (Mojang manifest), Fabric (Fabric installer CLI), Forge and NeoForge (installers, `unix_args.txt` / legacy jar / `run.sh`).
 - **Automatic restarts**: restarts on unexpected exit with configurable delay, crash window and max crashes; countdown shown in the controls.
 - **Backups**: manual "Backup now", cron schedule (5-field cron via croner), before-startup and after-shutdown backups, retention count, download/delete. Archives `tar.gz` of worlds/mods/configs; skips `libraries`, `logs`, `cache`, `backups`.

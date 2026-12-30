@@ -108,10 +108,32 @@ export interface RuntimeState {
 	status: ServerStatus;
 	pid: number | null;
 	startedAt: string | null;
+	/** ISO timestamp of the last process exit (stop, crash, or kill). */
+	stoppedAt: string | null;
 	exitCode: number | null;
 	restarts: number;
 	/** Epoch ms of a scheduled auto-restart, or null. */
 	restartAt: number | null;
+	/** Last startup duration: spawn → server "Done" line. */
+	startupMs: number | null;
+	/** Last requested stop duration: stop request → process exit. */
+	stopMs: number | null;
+}
+
+export interface ServerMetrics {
+	pid: number | null;
+	status: ServerStatus;
+	cpuPercent: number | null;
+	memoryBytes: number | null;
+	memoryLimitBytes: number;
+	storageBytes: number;
+	diskFreeBytes: number | null;
+	diskTotalBytes: number | null;
+	startedAt: string | null;
+	stoppedAt: string | null;
+	startupMs: number | null;
+	stopMs: number | null;
+	uptimeMs: number | null;
 }
 
 export interface RuntimeSnapshot extends RuntimeState {

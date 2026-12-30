@@ -1,4 +1,5 @@
 import { spawn, type ChildProcess } from 'node:child_process';
+import { readFileSync } from 'node:fs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import type {
@@ -100,6 +101,14 @@ interface Runtime {
 	restartAt: number | null;
 	restartCount: number;
 	stopping: boolean;
+	/** Epoch ms when the process was spawned, while waiting for the "Done" line. */
+	launchAt: number | null;
+	/** Epoch ms when a stop/kill was requested, until the process exits. */
+	stopStartedAt: number | null;
+	stoppedAt: string | null;
+	startupMs: number | null;
+	stopMs: number | null;
+	cpuSample: { ticks: number; at: number } | null;
 	logListeners: Set<LogListener>;
 	stateListeners: Set<StateListener>;
 }
@@ -129,6 +138,12 @@ function runtimeFor(name: string): Runtime {
 			restartAt: null,
 			restartCount: 0,
 			stopping: false,
+			launchAt: null,
+			stopStartedAt: null,
+			stoppedAt: null,
+			startupMs: null,
+			stopMs: null,
+			cpuSample: null,
 			logListeners: new Set(),
 			stateListeners: new Set()
 		};
@@ -141,6 +156,16 @@ function appendLog(rt: Runtime, line: string, source: LogSource): void {
 	const entry: LogLine = { seq: rt.nextSeq++, ts: new Date().toISOString(), line, source };
 	rt.logs.push(entry);
 	if (rt.logs.length > LOG_LIMIT) rt.logs.splice(0, rt.logs.length - LOG_LIMIT);
+	if (
+		source === 'stdout' &&
+		rt.startupMs === null &&
+		rt.launchAt !== null &&
+		/\bDone \(/.test(line)
+	) {
+		rt.startupMs = Date.now() - rt.launchAt;
+		rt.launchAt = null;
+		emitState(rt);
+	}
 	for (const listener of rt.logListeners) listener(entry);
 }
 
@@ -150,15 +175,115 @@ function stateOf(rt: Runtime): RuntimeState {
 		status: rt.status,
 		pid: rt.pid,
 		startedAt: rt.startedAt,
+		stoppedAt: rt.stoppedAt,
 		exitCode: rt.exitCode,
 		restarts: rt.restartCount,
-		restartAt: rt.restartTimer ? rt.restartAt : null
+		restartAt: rt.restartTimer ? rt.restartAt : null,
+		startupMs: rt.startupMs,
+		stopMs: rt.stopMs
 	};
 }
 
 function emitState(rt: Runtime): void {
 	const state = stateOf(rt);
 	for (const listener of rt.stateListeners) listener(state);
+}
+
+export interface ProcessMetrics {
+	pid: number | null;
+	status: RuntimeState['status'];
+	cpuPercent: number | null;
+	memoryBytes: number | null;
+	startedAt: string | null;
+	stoppedAt: string | null;
+	startupMs: number | null;
+	stopMs: number | null;
+	uptimeMs: number | null;
+}
+
+/** Root pid plus descendants (run.sh style launch scripts are bash wrappers around java). */
+function readPidTree(rootPid: number): number[] {
+	const pids = [rootPid];
+	const queue = [rootPid];
+	while (queue.length > 0) {
+		const pid = queue.shift();
+		if (pid === undefined) break;
+		try {
+			const children = readFileSync(`/proc/${pid}/task/${pid}/children`, 'utf8').trim();
+			for (const part of children.split(/\s+/)) {
+				const child = Number(part);
+				if (Number.isInteger(child) && child > 0 && !pids.includes(child)) {
+					pids.push(child);
+					queue.push(child);
+				}
+			}
+		} catch {
+			// process exited or /proc entry unavailable
+		}
+	}
+	return pids;
+}
+
+/** Current-ish CPU% and RSS for a server's process tree, read from /proc. CPU% is per core (100 = one core). */
+export async function collectRuntimeMetrics(name: string): Promise<ProcessMetrics> {
+	const rt = runtimeFor(name);
+	const base = {
+		pid: rt.pid,
+		status: rt.status,
+		startedAt: rt.startedAt,
+		stoppedAt: rt.stoppedAt,
+		startupMs: rt.startupMs,
+		stopMs: rt.stopMs,
+		uptimeMs: rt.process && rt.startedAt ? Date.now() - Date.parse(rt.startedAt) : null
+	};
+	if (!rt.process || !rt.pid) {
+		rt.cpuSample = null;
+		return { ...base, cpuPercent: null, memoryBytes: null };
+	}
+	let ticks = 0;
+	let memoryBytes = 0;
+	let readAny = false;
+	for (const pid of readPidTree(rt.pid)) {
+		try {
+			const stat = readFileSync(`/proc/${pid}/stat`, 'utf8');
+			const close = stat.lastIndexOf(')');
+			if (close >= 0) {
+				const fields = stat.slice(close + 2).split(' ');
+				const total = Number(fields[11]) + Number(fields[12]);
+				if (Number.isFinite(total)) {
+					ticks += total;
+					readAny = true;
+				}
+			}
+		} catch {
+			// process exited mid-read
+		}
+		try {
+			const status = readFileSync(`/proc/${pid}/status`, 'utf8');
+			const match = /^VmRSS:\s+(\d+)\s+kB/m.exec(status);
+			if (match) memoryBytes += Number(match[1]) * 1024;
+		} catch {
+			// process exited mid-read
+		}
+	}
+	if (!readAny) {
+		rt.cpuSample = null;
+		return { ...base, cpuPercent: null, memoryBytes: null };
+	}
+	const now = Date.now();
+	let cpuPercent: number | null = null;
+	if (rt.cpuSample && now > rt.cpuSample.at && ticks >= rt.cpuSample.ticks) {
+		cpuPercent = ((ticks - rt.cpuSample.ticks) * 1000) / (now - rt.cpuSample.at);
+	} else if (rt.startedAt) {
+		const elapsed = now - Date.parse(rt.startedAt);
+		if (elapsed > 500) cpuPercent = (ticks * 1000) / elapsed;
+	}
+	rt.cpuSample = { ticks, at: now };
+	return {
+		...base,
+		cpuPercent: cpuPercent === null ? null : Math.round(cpuPercent * 10) / 10,
+		memoryBytes: memoryBytes > 0 ? memoryBytes : null
+	};
 }
 
 export function getSnapshot(name: string, includeLogs = true): RuntimeSnapshot {
@@ -294,7 +419,12 @@ export async function startServer(name: string, opts: { auto?: boolean } = {}): 
 		rt.process = child;
 		rt.pid = child.pid ?? null;
 		if (child.pid) await fs.writeFile(path.join(dir, PID_FILE), String(child.pid)).catch(() => {});
-		rt.startedAt = new Date().toISOString();
+		const spawnedAt = Date.now();
+		rt.startedAt = new Date(spawnedAt).toISOString();
+		rt.launchAt = spawnedAt;
+		rt.startupMs = null;
+		rt.stopStartedAt = null;
+		rt.cpuSample = null;
 		rt.status = 'running';
 		emitState(rt);
 		log(`Started process ${child.pid ?? '?'}: ${spec.executable} ${args.join(' ')}`);
@@ -328,6 +458,13 @@ export async function startServer(name: string, opts: { auto?: boolean } = {}): 
 			void clearPidFile(dir);
 			const graceful = rt.stopping;
 			rt.stopping = false;
+			rt.stoppedAt = new Date().toISOString();
+			if (graceful && rt.stopStartedAt !== null) {
+				rt.stopMs = Date.now() - rt.stopStartedAt;
+			}
+			rt.stopStartedAt = null;
+			rt.launchAt = null;
+			rt.cpuSample = null;
 			// A requested stop stays in 'stopping' until shutdown backups finish in stopServer().
 			rt.status = graceful ? 'stopping' : 'crashed';
 			appendLog(
@@ -367,6 +504,7 @@ export async function stopServer(name: string, opts: { timeoutMs?: number } = {}
 		return;
 	}
 	rt.stopping = true;
+	rt.stopStartedAt = Date.now();
 	rt.status = 'stopping';
 	emitState(rt);
 	appendLog(rt, 'Stopping server…', 'system');
@@ -404,6 +542,7 @@ export async function killServer(name: string): Promise<void> {
 	const child = rt.process;
 	if (!child) return;
 	rt.stopping = true;
+	rt.stopStartedAt ??= Date.now();
 	appendLog(rt, 'Killing server process', 'system');
 	child.kill('SIGKILL');
 	await waitForExit(child, 5_000);

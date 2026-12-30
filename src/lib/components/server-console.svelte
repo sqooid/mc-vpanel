@@ -155,7 +155,7 @@
 </script>
 
 <div
-	class="dark relative flex h-[calc(100svh-16rem)] min-h-80 flex-col overflow-hidden rounded-lg border bg-zinc-950 font-mono text-[13px] leading-relaxed text-zinc-200 shadow-sm"
+	class="dark relative flex h-[calc(100svh-22rem)] min-h-80 flex-col overflow-hidden rounded-lg border bg-zinc-950 font-mono text-[13px] leading-relaxed text-zinc-200 shadow-sm"
 >
 	<div
 		bind:this={viewport}
