@@ -47,3 +47,27 @@ export interface ServerSummary {
 	loader: Loader;
 	mcVersion: string;
 }
+
+export type LogSource = 'stdout' | 'stderr' | 'system';
+
+export interface LogLine {
+	seq: number;
+	ts: string;
+	line: string;
+	source: LogSource;
+}
+
+export interface RuntimeState {
+	name: string;
+	status: ServerStatus;
+	pid: number | null;
+	startedAt: string | null;
+	exitCode: number | null;
+	restarts: number;
+	/** Epoch ms of a scheduled auto-restart, or null. */
+	restartAt: number | null;
+}
+
+export interface RuntimeSnapshot extends RuntimeState {
+	logs: LogLine[];
+}

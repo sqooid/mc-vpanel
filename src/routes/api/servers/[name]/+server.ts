@@ -1,5 +1,6 @@
 import { json } from '@sveltejs/kit';
 import { deleteInstance, InstanceError, readInstance, updateInstance } from '#lib/server/instances.js';
+import { forgetRuntime } from '#lib/server/process.js';
 import type { ServerConfig } from '#lib/types.js';
 import type { RequestHandler } from './$types';
 
@@ -33,6 +34,7 @@ export const DELETE: RequestHandler = async ({ params, url }) => {
 		if (url.searchParams.get('confirm') !== params.name) {
 			return json({ error: 'Pass ?confirm=<name> to delete a server' }, { status: 400 });
 		}
+		await forgetRuntime(params.name);
 		await deleteInstance(params.name);
 		return json({ ok: true });
 	} catch (err) {
