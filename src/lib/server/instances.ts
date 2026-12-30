@@ -93,6 +93,9 @@ function normalizeModpack(raw: unknown): ModpackConfig | null {
 		manual,
 		uploaded: Array.isArray(r.uploaded)
 			? r.uploaded.filter((name): name is string => typeof name === 'string')
+			: [],
+		mods: Array.isArray(r.mods)
+			? r.mods.filter((name): name is string => typeof name === 'string')
 			: []
 	};
 }

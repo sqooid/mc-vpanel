@@ -46,6 +46,18 @@ export interface ModpackConfig {
 	installedAt: string | null;
 	manual: ManualMod[];
 	uploaded: string[];
+	/** Mod file names (inside mods/) that belong to the modpack. */
+	mods: string[];
+}
+
+export interface ExtraMod {
+	/** Actual file name in mods/ (may end with .disabled). */
+	file: string;
+	/** Base name without .disabled. */
+	name: string;
+	enabled: boolean;
+	size: number;
+	mtimeMs: number;
 }
 
 export interface ServerConfig {

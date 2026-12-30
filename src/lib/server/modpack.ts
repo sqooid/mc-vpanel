@@ -5,7 +5,7 @@ import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import type { ReadableStream as WebReadableStream } from 'node:stream/web';
 import { unzipSync } from 'fflate';
-import type { Loader, ManualMod, ModpackConfig } from '#lib/types.js';
+import type { ExtraMod, Loader, ManualMod, ModpackConfig } from '#lib/types.js';
 import {
 	forgeCdnHeaders,
 	getFile,
@@ -13,7 +13,9 @@ import {
 	resolveDownloadUrl,
 	type CfFileDetails
 } from './curseforge.js';
+import { FileError } from './files.js';
 import { instanceDir, readInstance, updateInstance } from './instances.js';
+import { INSTANCE_CONFIG_FILE } from './paths.js';
 import { logSystem } from './process.js';
 
 interface Manifest {
@@ -103,7 +105,8 @@ async function writeErrorState(name: string, modId: number, fileId: number, mess
 			error: message,
 			installedAt: previous?.installedAt ?? null,
 			manual: previous?.manual ?? [],
-			uploaded: previous?.uploaded ?? []
+			uploaded: previous?.uploaded ?? [],
+			mods: previous?.mods ?? []
 		};
 		await updateInstance(name, { modpack: next });
 	} catch {
@@ -128,7 +131,8 @@ async function installModpack(name: string, modId: number, fileId: number): Prom
 			error: null,
 			installedAt: null,
 			manual: [],
-			uploaded: []
+			uploaded: [],
+			mods: []
 		};
 		await updateInstance(name, { modpack: base });
 
@@ -182,6 +186,7 @@ async function installModpack(name: string, modId: number, fileId: number): Prom
 		const modsDir = path.join(dir, 'mods');
 		await fs.mkdir(modsDir, { recursive: true });
 		const manual: ManualMod[] = [];
+		const trackedMods = new Set<string>();
 		const queue = [...files];
 		const fallbackCandidates: {
 			entry: { projectID: number; fileID: number };
@@ -201,6 +206,7 @@ async function installModpack(name: string, modId: number, fileId: number): Prom
 				websiteUrl: `https://www.curseforge.com/projects/${entry.projectID}`
 			}));
 			const safeName = path.basename(fileName);
+			trackedMods.add(safeName);
 			manual.push({
 				projectId: entry.projectID,
 				fileId: entry.fileID,
@@ -221,8 +227,10 @@ async function installModpack(name: string, modId: number, fileId: number): Prom
 						detail.downloadUrl ??
 						(await resolveDownloadUrl(entry.projectID, entry.fileID));
 					if (downloadUrl) {
-						const dest = path.join(modsDir, path.basename(detail.fileName));
+						const modFileName = path.basename(detail.fileName);
+						const dest = path.join(modsDir, modFileName);
 						if (!(await exists(dest))) await downloadToFile(downloadUrl, dest);
+						trackedMods.add(modFileName);
 						downloaded += 1;
 					} else if (detail.sha1) {
 						fallbackCandidates.push({ entry, detail });
@@ -260,8 +268,10 @@ async function installModpack(name: string, modId: number, fileId: number): Prom
 				const match = candidate.detail.sha1 ? found[candidate.detail.sha1] : undefined;
 				if (match) {
 					try {
-						const dest = path.join(modsDir, path.basename(candidate.detail.fileName));
+						const modFileName = path.basename(candidate.detail.fileName);
+						const dest = path.join(modsDir, modFileName);
 						if (!(await exists(dest))) await downloadToFile(match.url, dest);
+						trackedMods.add(modFileName);
 						downloaded += 1;
 						fallbackResolved += 1;
 						continue;
@@ -285,7 +295,8 @@ async function installModpack(name: string, modId: number, fileId: number): Prom
 			status: 'ready',
 			error: failed > 0 ? `${failed} mods failed to resolve and are listed for manual download` : null,
 			installedAt: new Date().toISOString(),
-			manual
+			manual,
+			mods: [...trackedMods].sort()
 		};
 		await updateInstance(name, { modpack: done });
 		log(`Modpack installed: ${downloaded} downloaded, ${manual.length} need manual download`);
@@ -319,4 +330,98 @@ export async function recordManualUpload(
 		modpack: { ...pack, uploaded: [...pack.uploaded, fileName] }
 	});
 	return { modpack: (await readInstance(name)).config.modpack, matched: true };
+}
+
+const MOD_FILE_RE = /\.jar(\.disabled)?$/i;
+
+function stripDisabled(file: string): string {
+	return file.replace(/\.disabled$/i, '');
+}
+
+/** Old installs have no tracked mod list: treat the jar files currently installed as part of the modpack. */
+async function ensureTrackedMods(name: string): Promise<void> {
+	const configPath = path.join(instanceDir(name), INSTANCE_CONFIG_FILE);
+	let raw: { modpack?: Record<string, unknown> } | null = null;
+	try {
+		raw = JSON.parse(await fs.readFile(configPath, 'utf8'));
+	} catch {
+		return;
+	}
+	if (!raw?.modpack || Array.isArray(raw.modpack.mods)) return;
+	let files: string[] = [];
+	try {
+		files = (await fs.readdir(path.join(instanceDir(name), 'mods'))).filter((file) =>
+			/\.jar$/i.test(file)
+		);
+	} catch {
+		files = [];
+	}
+	const { config } = await readInstance(name);
+	if (!config.modpack) return;
+	await updateInstance(name, { modpack: { ...config.modpack, mods: files.sort() } });
+}
+
+/** Jars in mods/ that do not belong to the installed modpack (including disabled ones). */
+export async function listExtraMods(name: string): Promise<ExtraMod[]> {
+	await ensureTrackedMods(name);
+	const { config } = await readInstance(name);
+	const pack = config.modpack;
+	if (!pack) return [];
+	const tracked = new Set(pack.mods.map(stripDisabled));
+	for (const entry of pack.manual) tracked.add(entry.fileName);
+	for (const uploaded of pack.uploaded) tracked.add(uploaded);
+	const modsDir = path.join(instanceDir(name), 'mods');
+	let files: string[];
+	try {
+		files = await fs.readdir(modsDir);
+	} catch {
+		return [];
+	}
+	const extras: ExtraMod[] = [];
+	for (const file of files) {
+		if (!MOD_FILE_RE.test(file) || tracked.has(stripDisabled(file))) continue;
+		try {
+			const stat = await fs.stat(path.join(modsDir, file));
+			if (!stat.isFile()) continue;
+			extras.push({
+				file,
+				name: stripDisabled(file),
+				enabled: !/\.disabled$/i.test(file),
+				size: stat.size,
+				mtimeMs: stat.mtimeMs
+			});
+		} catch {
+			// removed while scanning
+		}
+	}
+	return extras.sort((a, b) => a.name.localeCompare(b.name));
+}
+
+async function assertExtraMod(name: string, file: string): Promise<string> {
+	if (!file || file !== path.basename(file) || !MOD_FILE_RE.test(file)) {
+		throw new FileError('Invalid mod file name');
+	}
+	const extras = await listExtraMods(name);
+	if (!extras.some((extra) => extra.file === file)) {
+		throw new FileError('Not a non-modpack mod (it belongs to the modpack or is missing)', 404);
+	}
+	return path.join(instanceDir(name), 'mods');
+}
+
+export async function toggleExtraMod(name: string, file: string): Promise<void> {
+	const modsDir = await assertExtraMod(name, file);
+	const disabling = !/\.disabled$/i.test(file);
+	const target = disabling ? `${file}.disabled` : stripDisabled(file);
+	try {
+		await fs.access(path.join(modsDir, target));
+		throw new FileError(`A file named ${target} already exists`, 409);
+	} catch (err) {
+		if (err instanceof FileError) throw err;
+	}
+	await fs.rename(path.join(modsDir, file), path.join(modsDir, target));
+}
+
+export async function deleteExtraMod(name: string, file: string): Promise<void> {
+	const modsDir = await assertExtraMod(name, file);
+	await fs.rm(path.join(modsDir, file));
 }

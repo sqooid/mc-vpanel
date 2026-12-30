@@ -4,12 +4,15 @@
 	import CircleCheckIcon from '@lucide/svelte/icons/circle-check';
 	import ExternalLinkIcon from '@lucide/svelte/icons/external-link';
 	import PackageIcon from '@lucide/svelte/icons/package';
+	import Trash2Icon from '@lucide/svelte/icons/trash-2';
 	import UploadIcon from '@lucide/svelte/icons/upload';
+	import * as AlertDialog from '#lib/components/ui/alert-dialog/index.js';
 	import { Badge } from '#lib/components/ui/badge/index.js';
 	import { Button, buttonVariants } from '#lib/components/ui/button/index.js';
 	import * as Card from '#lib/components/ui/card/index.js';
+	import { Switch } from '#lib/components/ui/switch/index.js';
 	import ModpackBrowser from '#lib/components/modpack-browser.svelte';
-	import type { CfModpack, ModpackConfig } from '#lib/types.js';
+	import type { CfModpack, ExtraMod, ModpackConfig } from '#lib/types.js';
 	import { cn } from '#lib/utils.js';
 	import type { PageProps } from './$types';
 
@@ -25,6 +28,9 @@
 	let installing = $state(false);
 	let uploadingManual = $state(false);
 	let dragOver = $state(false);
+	let extraMods = $state<ExtraMod[]>([]);
+	let extraBusy = $state<string | null>(null);
+	let deleteExtraTarget = $state<ExtraMod | null>(null);
 
 	async function load() {
 		try {
@@ -33,6 +39,7 @@
 			if (!res.ok) throw new Error(body.error ?? 'Failed to load modpack status');
 			modpack = body.modpack;
 			active = body.active;
+			extraMods = body.extraMods ?? [];
 			loaded = true;
 			if (!modpack) showPicker = true;
 		} catch (err) {
@@ -111,8 +118,56 @@
 					matched > 0 ? ` — ${matched} matched the manual list` : ''
 				}`
 			);
+			await load();
 		}
 		for (const message of errors) toast.error(message);
+	}
+
+	async function toggleExtraMod(mod: ExtraMod) {
+		extraBusy = mod.file;
+		try {
+			const res = await fetch(`${apiBase}/modpack/mods`, {
+				method: 'POST',
+				headers: { 'content-type': 'application/json' },
+				body: JSON.stringify({ action: 'toggle', file: mod.file })
+			});
+			const body = await res.json();
+			if (!res.ok) throw new Error(body.error ?? 'Failed to update mod');
+			if (body.extraMods) extraMods = body.extraMods;
+			toast.success(`${mod.enabled ? 'Disabled' : 'Enabled'} ${mod.name}`);
+		} catch (err) {
+			toast.error(err instanceof Error ? err.message : 'Failed to update mod');
+		} finally {
+			extraBusy = null;
+		}
+	}
+
+	async function confirmDeleteExtra() {
+		const target = deleteExtraTarget;
+		deleteExtraTarget = null;
+		if (!target) return;
+		extraBusy = target.file;
+		try {
+			const res = await fetch(`${apiBase}/modpack/mods`, {
+				method: 'POST',
+				headers: { 'content-type': 'application/json' },
+				body: JSON.stringify({ action: 'delete', file: target.file })
+			});
+			const body = await res.json();
+			if (!res.ok) throw new Error(body.error ?? 'Failed to delete mod');
+			if (body.extraMods) extraMods = body.extraMods;
+			toast.success(`Deleted ${target.name}`);
+		} catch (err) {
+			toast.error(err instanceof Error ? err.message : 'Failed to delete mod');
+		} finally {
+			extraBusy = null;
+		}
+	}
+
+	function formatSize(bytes: number): string {
+		if (bytes < 1024) return `${bytes} B`;
+		if (bytes < 1048576) return `${(bytes / 1024).toFixed(1)} KB`;
+		return `${(bytes / 1048576).toFixed(1)} MB`;
 	}
 
 	const statusVariant = $derived(
@@ -267,6 +322,55 @@
 				</Card.Content>
 			</Card.Root>
 		{/if}
+
+		<Card.Root>
+			<Card.Header>
+				<Card.Title>Non-modpack mods</Card.Title>
+				<Card.Description>
+					Jars in <code>mods/</code> that are not part of this modpack (for example extra mods you
+					uploaded or copied into the server). Toggle to enable/disable a mod (renames it to
+					<code>.jar.disabled</code>), or delete it.
+				</Card.Description>
+			</Card.Header>
+			<Card.Content class="grid gap-2">
+				{#if extraMods.length === 0}
+					<p class="text-muted-foreground text-sm">No extra mods in <code>mods/</code>.</p>
+				{:else}
+					{#each extraMods as mod (mod.file)}
+						<div class="flex flex-wrap items-center gap-3 rounded-md border p-3">
+							<div class="min-w-0 flex-1">
+								<div class="flex flex-wrap items-center gap-2">
+									<span class="truncate text-sm font-medium">{mod.name}</span>
+									<Badge variant={mod.enabled ? 'default' : 'secondary'}>
+										{mod.enabled ? 'Enabled' : 'Disabled'}
+									</Badge>
+								</div>
+								<p class="text-muted-foreground mt-0.5 truncate font-mono text-xs">
+									{mod.file} · {formatSize(mod.size)}
+								</p>
+							</div>
+							<div class="flex shrink-0 items-center gap-2">
+								<Switch
+									checked={mod.enabled}
+									disabled={extraBusy === mod.file}
+									aria-label={`${mod.enabled ? 'Disable' : 'Enable'} ${mod.name}`}
+									onCheckedChange={() => toggleExtraMod(mod)}
+								/>
+								<Button
+									size="icon-sm"
+									variant="ghost"
+									title="Delete mod"
+									disabled={extraBusy === mod.file}
+									onclick={() => (deleteExtraTarget = mod)}
+								>
+									<Trash2Icon />
+								</Button>
+							</div>
+						</div>
+					{/each}
+				{/if}
+			</Card.Content>
+		</Card.Root>
 	{/if}
 
 	{#if showPicker || (loaded && !modpack)}
@@ -302,3 +406,23 @@
 		<p class="text-muted-foreground text-sm">Loading modpack status…</p>
 	{/if}
 </div>
+
+<AlertDialog.Root
+	open={deleteExtraTarget !== null}
+	onOpenChange={(open) => !open && (deleteExtraTarget = null)}
+>
+	<AlertDialog.Content>
+		<AlertDialog.Header>
+			<AlertDialog.Title>Delete extra mod?</AlertDialog.Title>
+			<AlertDialog.Description class="font-mono text-xs">
+				{deleteExtraTarget?.file}
+			</AlertDialog.Description>
+		</AlertDialog.Header>
+		<AlertDialog.Footer>
+			<AlertDialog.Cancel>Cancel</AlertDialog.Cancel>
+			<AlertDialog.Action variant="destructive" onclick={confirmDeleteExtra}>
+				Delete
+			</AlertDialog.Action>
+		</AlertDialog.Footer>
+	</AlertDialog.Content>
+</AlertDialog.Root>
