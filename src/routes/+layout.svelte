@@ -2,10 +2,12 @@
 	import '../app.css';
 	import { page } from '$app/state';
 	import { ModeWatcher } from 'mode-watcher';
+	import SettingsIcon from '@lucide/svelte/icons/settings';
 	import { Toaster } from '#lib/components/ui/sonner/index.js';
 	import ModeToggle from '#lib/components/mode-toggle.svelte';
 	import ServerSwitcher from '#lib/components/server-switcher.svelte';
 	import { applyAccent } from '#lib/theme.js';
+	import { cn } from '#lib/utils.js';
 	import type { LayoutProps } from './$types';
 
 	let { children, data }: LayoutProps = $props();
@@ -37,6 +39,17 @@
 			<span class="text-muted-foreground/40">/</span>
 			<ServerSwitcher servers={data.servers} current={selectedName} />
 			<div class="ml-auto flex items-center gap-1">
+				<a
+					href="/settings"
+					aria-label="Settings"
+					title="Settings"
+					class={cn(
+						'text-muted-foreground hover:text-foreground hover:bg-accent inline-flex size-8 items-center justify-center rounded-md transition-colors',
+						page.url.pathname.startsWith('/settings') && 'bg-accent text-foreground'
+					)}
+				>
+					<SettingsIcon class="size-4" />
+				</a>
 				<ModeToggle />
 			</div>
 		</div>

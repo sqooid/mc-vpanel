@@ -18,9 +18,27 @@
 	}
 
 	onMount(() => {
+		let timer: number | null = null;
+		let disposed = false;
+		const startPolling = (seconds: number) => {
+			if (disposed) return;
+			if (timer) window.clearInterval(timer);
+			timer = window.setInterval(() => void refresh(), Math.min(60, Math.max(1, seconds)) * 1000);
+		};
 		void refresh();
-		const timer = setInterval(() => void refresh(), 3000);
-		return () => clearInterval(timer);
+		startPolling(3);
+		void fetch('/api/settings')
+			.then((res) => (res.ok ? res.json() : null))
+			.then((settings) => {
+				if (settings && typeof settings.metricsRefreshSeconds === 'number') {
+					startPolling(settings.metricsRefreshSeconds);
+				}
+			})
+			.catch(() => {});
+		return () => {
+			disposed = true;
+			if (timer) window.clearInterval(timer);
+		};
 	});
 
 	function formatBytes(bytes: number | null): string {

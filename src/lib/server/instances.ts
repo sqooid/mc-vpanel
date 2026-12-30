@@ -9,6 +9,7 @@ import {
 	type ServerConfig,
 	type ServerInstance
 } from '#lib/types.js';
+import { detectServerMetadata } from './detect.js';
 import { INSTANCE_CONFIG_FILE, SERVERS_DIR } from './paths.js';
 
 const NAME_RE = /^[a-z0-9][a-z0-9_-]{1,31}$/;
@@ -166,6 +167,32 @@ export async function readInstance(name: string): Promise<ServerInstance> {
 	}
 }
 
+/** Create panel.json for a server directory placed manually into the servers folder. */
+async function importDetectedInstance(name: string): Promise<ServerInstance | null> {
+	const dir = instanceDir(name);
+	try {
+		const detected = await detectServerMetadata(dir);
+		if (!detected) return null;
+		const config = normalizeConfig(
+			{
+				displayName: name,
+				loader: detected.loader,
+				mcVersion: detected.mcVersion,
+				loaderVersion: detected.loaderVersion,
+				...(detected.port !== null ? { port: detected.port } : {}),
+				...(detected.minMemoryMb !== null ? { minMemoryMb: detected.minMemoryMb } : {}),
+				...(detected.maxMemoryMb !== null ? { maxMemoryMb: detected.maxMemoryMb } : {}),
+				createdAt: new Date().toISOString()
+			},
+			name
+		);
+		await writeConfig(dir, config);
+		return { name, config };
+	} catch {
+		return null;
+	}
+}
+
 export async function listInstances(): Promise<ServerInstance[]> {
 	let entries;
 	try {
@@ -178,6 +205,12 @@ export async function listInstances(): Promise<ServerInstance[]> {
 		entries
 			.filter((entry) => entry.isDirectory() && isValidInstanceName(entry.name))
 			.map(async (entry) => {
+				const configFile = path.join(SERVERS_DIR, entry.name, INSTANCE_CONFIG_FILE);
+				try {
+					await fs.access(configFile);
+				} catch {
+					return importDetectedInstance(entry.name);
+				}
 				try {
 					return await readInstance(entry.name);
 				} catch {

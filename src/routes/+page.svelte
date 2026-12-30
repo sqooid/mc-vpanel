@@ -2,6 +2,7 @@
 	import PlusIcon from '@lucide/svelte/icons/plus';
 	import PowerIcon from '@lucide/svelte/icons/power';
 	import ServerIcon from '@lucide/svelte/icons/server';
+	import SettingsIcon from '@lucide/svelte/icons/settings';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import * as Card from '#lib/components/ui/card/index.js';
 	import CreateServerDialog from '#lib/components/create-server-dialog.svelte';
@@ -20,6 +21,10 @@
 		</p>
 	</div>
 	<div class="flex items-center gap-2">
+		<Button variant="outline" href="/settings">
+			<SettingsIcon />
+			Settings
+		</Button>
 		<Button variant="outline" href="/lifecycle">
 			<PowerIcon />
 			Lifecycle

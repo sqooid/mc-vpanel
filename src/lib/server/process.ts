@@ -626,4 +626,9 @@ if (!store.__mcPanelAutostarted) {
 		await sweepOrphans();
 		await autostartAll();
 	}, 1500);
+	// Periodically rescan the servers directory so manually placed servers get detected/imported.
+	const scan = setInterval(() => {
+		void listInstances().catch(() => {});
+	}, 10_000);
+	scan.unref();
 }

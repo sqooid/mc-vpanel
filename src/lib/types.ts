@@ -120,6 +120,27 @@ export interface RuntimeState {
 	stopMs: number | null;
 }
 
+export interface OpenAiSettings {
+	baseUrl: string;
+	apiKey: string;
+	model: string;
+}
+
+export interface GlobalSettings {
+	/** How often the console metrics bar refreshes (seconds, 1-60, default 3). */
+	metricsRefreshSeconds: number;
+	openai: OpenAiSettings;
+}
+
+export interface PublicGlobalSettings {
+	metricsRefreshSeconds: number;
+	openai: {
+		baseUrl: string;
+		model: string;
+		hasApiKey: boolean;
+	};
+}
+
 export interface ServerMetrics {
 	pid: number | null;
 	status: ServerStatus;

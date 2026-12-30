@@ -35,20 +35,25 @@ src/lib/server/jars.ts              server jar/installer download for vanilla, F
 src/lib/server/properties.ts        server.properties parse/serialize (port synced from panel config on start)
 src/lib/server/files.ts             safe file browser/editor/upload/download operations
 src/lib/server/backups.ts           tar.gz backups, retention, cron (croner), startup/shutdown hooks
+src/lib/server/detect.ts            metadata detection for server directories dropped into the servers dir
+src/lib/server/settings.ts          global panel settings (panel-settings.json, 0600, gitignored)
+src/lib/server/openai.ts            OpenAI-compatible endpoint connectivity test
 src/lib/server/curseforge.ts        CurseForge API client (modpack search, files, download URLs)
 src/lib/server/modpack.ts           modpack installer: server pack (extract + bundled installer) or manifest -> overrides + mods, manual-download list
 src/lib/server/systemd.ts           user-level systemd unit management (mc-panel.service)
 src/routes/api/                     REST + SSE endpoints
 src/routes/servers/[name]/         per-server pages: console, files, properties, backups, modpacks, settings
 src/routes/lifecycle/               panel systemd service + per-server auto-start
+src/routes/settings/                global settings: metrics refresh interval, OpenAI-compatible endpoint
 src/lib/components/ui/              shadcn-svelte components
 ```
 
 ## Features
 
-- **Multiple instances**: subdirectories under `../servers/` (or `MC_SERVERS_DIR`), create/edit/delete from the UI; top-left dropdown switches instances and keeps the current tab.
+- **Multiple instances**: subdirectories under `../servers/` (or `MC_SERVERS_DIR`), create/edit/delete from the UI; top-left dropdown switches instances and keeps the current tab. Directories placed manually into the servers folder are detected automatically (on page load and a 10 s background scan) and imported with a generated `panel.json` — loader/Minecraft/loader version, port and memory are detected from `libraries/` (Forge/NeoForge/Fabric), logs, bundled installer names, `server.properties` and `user_jvm_args.txt`/`run.sh`.
+- **Global settings**: `/settings` (also gear icon in the header) — metrics refresh interval (1–60 s, default 3 s) and an OpenAI-compatible endpoint (base URL, API key, model) for agent debugging/management, with a connection test (`/models`, falling back to a minimal `/chat/completions` call). The API key lives in gitignored `panel-settings.json` (mode 0600) and is never returned to the browser.
 - **Theming**: light/dark/system mode; per-instance accent color (preset swatches or custom hex) applied to the whole UI.
-- **Console**: live SSE log stream with log level coloring and a scroll-to-bottom button, command input with history, Start/Stop/Restart controls and live status, and a metrics bar: CPU %, RAM vs max, instance storage and free disk, last startup time, last stop time, and uptime (polled from `/proc` and `statfs`, storage cached 30 s).
+- **Console**: live SSE log stream with log level coloring and a scroll-to-bottom button, command input with history, Start/Stop/Restart controls and live status, and a metrics bar: CPU %, RAM (RSS) vs Xmx, instance storage and free disk, last startup time, last stop time, and uptime (polled from `/proc` and `statfs` every 3 s by default — configurable in global settings; storage cached 30 s).
 - **Server jars**: automatic download/install for vanilla (Mojang manifest), Fabric (Fabric installer CLI), Forge and NeoForge (installers, `unix_args.txt` / legacy jar / `run.sh`).
 - **Automatic restarts**: restarts on unexpected exit with configurable delay, crash window and max crashes; countdown shown in the controls.
 - **Backups**: manual "Backup now", cron schedule (5-field cron via croner), before-startup and after-shutdown backups, retention count, download/delete. Archives `tar.gz` of worlds/mods/configs; skips `libraries`, `logs`, `cache`, `backups`.
