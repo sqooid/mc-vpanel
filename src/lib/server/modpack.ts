@@ -302,25 +302,21 @@ export function startModpackInstall(name: string, modId: number, fileId: number)
 	void installModpack(name, modId, fileId).finally(() => activeInstalls.delete(name));
 }
 
-/** Find a manual-download entry by CurseForge file id (used for manual uploads). */
-export async function manualModForFile(
+/**
+ * Record a manually uploaded mod by file name. If it matches a manual-download entry,
+ * that entry is marked uploaded.
+ */
+export async function recordManualUpload(
 	name: string,
-	fileId: number
-): Promise<{ entry: ManualMod; modsDir: string } | null> {
-	const { config } = await readInstance(name);
-	const entry = config.modpack?.manual.find((item) => item.fileId === fileId);
-	if (!entry) return null;
-	return { entry, modsDir: path.join(instanceDir(name), 'mods') };
-}
-
-export async function recordManualUpload(name: string, fileId: number): Promise<ModpackConfig | null> {
+	fileName: string
+): Promise<{ modpack: ModpackConfig | null; matched: boolean }> {
 	const { config } = await readInstance(name);
 	const pack = config.modpack;
-	if (!pack) return null;
-	const entry = pack.manual.find((item) => item.fileId === fileId);
-	if (!entry) return pack;
-	if (!pack.uploaded.includes(entry.fileName)) {
-		await updateInstance(name, { modpack: { ...pack, uploaded: [...pack.uploaded, entry.fileName] } });
-	}
-	return (await readInstance(name)).config.modpack;
+	if (!pack) return { modpack: null, matched: false };
+	const matched = pack.manual.some((entry) => entry.fileName === fileName);
+	if (!matched || pack.uploaded.includes(fileName)) return { modpack: pack, matched };
+	await updateInstance(name, {
+		modpack: { ...pack, uploaded: [...pack.uploaded, fileName] }
+	});
+	return { modpack: (await readInstance(name)).config.modpack, matched: true };
 }

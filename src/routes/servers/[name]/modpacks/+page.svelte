@@ -23,7 +23,7 @@
 	let selectedMod = $state<CfModpack | null>(null);
 	let selectedFileId = $state<number | null>(null);
 	let installing = $state(false);
-	let uploadingId = $state<number | null>(null);
+	let uploadingManual = $state(false);
 
 	async function load() {
 		try {
@@ -75,26 +75,39 @@
 		}
 	}
 
-	async function uploadManual(fileId: number, fileName: string, event: Event) {
+	async function uploadManualFiles(event: Event) {
 		const input = event.currentTarget as HTMLInputElement;
-		const file = input.files?.[0];
+		const files = Array.from(input.files ?? []);
 		input.value = '';
-		if (!file) return;
-		uploadingId = fileId;
-		try {
-			const res = await fetch(`${apiBase}/modpack/upload?fileId=${fileId}`, {
-				method: 'POST',
-				body: file
-			});
-			const body = await res.json();
-			if (!res.ok) throw new Error(body.error ?? 'Upload failed');
-			if (body.modpack) modpack = body.modpack;
-			toast.success(`Uploaded ${fileName}`);
-		} catch (err) {
-			toast.error(err instanceof Error ? err.message : 'Upload failed');
-		} finally {
-			uploadingId = null;
+		if (files.length === 0) return;
+		uploadingManual = true;
+		let uploaded = 0;
+		let matched = 0;
+		const errors: string[] = [];
+		for (const file of files) {
+			try {
+				const res = await fetch(
+					`${apiBase}/modpack/upload?filename=${encodeURIComponent(file.name)}`,
+					{ method: 'POST', body: file }
+				);
+				const body = await res.json();
+				if (!res.ok) throw new Error(body.error ?? 'Upload failed');
+				if (body.modpack) modpack = body.modpack;
+				uploaded += 1;
+				if (body.matched) matched += 1;
+			} catch (err) {
+				errors.push(`${file.name}: ${err instanceof Error ? err.message : 'Upload failed'}`);
+			}
 		}
+		uploadingManual = false;
+		if (uploaded > 0) {
+			toast.success(
+				`Uploaded ${uploaded} file${uploaded === 1 ? '' : 's'} to mods/${
+					matched > 0 ? ` — ${matched} matched the manual list` : ''
+				}`
+			);
+		}
+		for (const message of errors) toast.error(message);
 	}
 
 	const statusVariant = $derived(
@@ -164,7 +177,7 @@
 					<Card.Title>Manual downloads</Card.Title>
 					<Card.Description>
 						These mods cannot be downloaded automatically through the CurseForge API. Download each file
-						from CurseForge, then upload it here — it is stored as{" "}
+						from CurseForge, then upload the files below — they are stored as
 						<code>mods/&lt;file name&gt;</code>.
 						{#if manualRemaining > 0}
 							· <span class="text-foreground font-medium">{manualRemaining} remaining</span>
@@ -173,7 +186,31 @@
 						{/if}
 					</Card.Description>
 				</Card.Header>
-				<Card.Content class="grid gap-2">
+				<Card.Content class="grid gap-3">
+					<div class="flex flex-wrap items-center gap-3 rounded-md border border-dashed p-3">
+						<label
+							class={cn(
+								buttonVariants({ size: 'sm', variant: 'default' }),
+								'cursor-pointer',
+								uploadingManual && 'pointer-events-none opacity-60'
+							)}
+						>
+							<UploadIcon />
+							{uploadingManual ? 'Uploading…' : 'Upload mod files'}
+							<input
+								type="file"
+								class="hidden"
+								multiple
+								accept=".jar,.zip"
+								onchange={uploadManualFiles}
+							/>
+						</label>
+						<p class="text-muted-foreground text-xs">
+							Select one or more manually downloaded files. Files whose names match a mod below are
+							marked uploaded.
+						</p>
+					</div>
+					<div class="grid gap-2">
 					{#each modpack.manual as mod (mod.fileId)}
 						<div class="flex flex-wrap items-center gap-3 rounded-md border p-3">
 							<div class="min-w-0 flex-1">
@@ -192,24 +229,9 @@
 								<ExternalLinkIcon />
 								CurseForge
 							</Button>
-							<label
-								class={cn(
-									buttonVariants({ size: 'sm', variant: isUploaded(mod.fileName) ? 'secondary' : 'default' }),
-									'cursor-pointer',
-									uploadingId === mod.fileId && 'pointer-events-none opacity-60'
-								)}
-							>
-								<UploadIcon />
-								{uploadingId === mod.fileId ? 'Uploading…' : isUploaded(mod.fileName) ? 'Re-upload' : 'Upload file'}
-								<input
-									type="file"
-									class="hidden"
-									accept=".jar"
-									onchange={(event) => uploadManual(mod.fileId, mod.fileName, event)}
-								/>
-							</label>
 						</div>
 					{/each}
+					</div>
 				</Card.Content>
 			</Card.Root>
 		{/if}

@@ -3,24 +3,31 @@ import { json } from '@sveltejs/kit';
 import { uploadFileStream } from '#lib/server/files.js';
 import { errorResponse } from '#lib/server/http.js';
 import { readInstance } from '#lib/server/instances.js';
-import { manualModForFile, recordManualUpload } from '#lib/server/modpack.js';
+import { recordManualUpload } from '#lib/server/modpack.js';
 import type { RequestHandler } from './$types';
+
+const MOD_FILE_RE = /^[^\\/]+\.(jar|zip)$/i;
 
 export const POST: RequestHandler = async ({ params, url, request }) => {
 	try {
 		await readInstance(params.name);
-		const fileId = Number(url.searchParams.get('fileId'));
-		if (!Number.isInteger(fileId)) return json({ error: 'Missing fileId' }, { status: 400 });
-		const manual = await manualModForFile(params.name, fileId);
-		if (!manual) return json({ error: 'No manual mod with that file id' }, { status: 404 });
+		const fileName = (url.searchParams.get('filename') ?? '').trim();
+		if (
+			!fileName ||
+			!MOD_FILE_RE.test(fileName) ||
+			fileName.includes('..') ||
+			fileName.startsWith('.')
+		) {
+			return json({ error: 'Provide a .jar or .zip file name without a path' }, { status: 400 });
+		}
 		if (!request.body) return json({ error: 'Missing request body' }, { status: 400 });
 		const size = await uploadFileStream(
 			params.name,
-			`mods/${manual.entry.fileName}`,
+			`mods/${fileName}`,
 			request.body as unknown as WebReadableStream<Uint8Array>
 		);
-		const modpack = await recordManualUpload(params.name, fileId);
-		return json({ ok: true, size, modpack }, { status: 201 });
+		const { modpack, matched } = await recordManualUpload(params.name, fileName);
+		return json({ ok: true, size, fileName, matched, modpack }, { status: 201 });
 	} catch (err) {
 		return errorResponse(err);
 	}
