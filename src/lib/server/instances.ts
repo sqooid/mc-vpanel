@@ -1,7 +1,14 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { normalizeHex, DEFAULT_ACCENT } from '#lib/theme.js';
-import { LOADERS, type Loader, type ServerConfig, type ServerInstance } from '#lib/types.js';
+import {
+	LOADERS,
+	type Loader,
+	type ManualMod,
+	type ModpackConfig,
+	type ServerConfig,
+	type ServerInstance
+} from '#lib/types.js';
 import { INSTANCE_CONFIG_FILE, SERVERS_DIR } from './paths.js';
 
 const NAME_RE = /^[a-z0-9][a-z0-9_-]{1,31}$/;
@@ -43,8 +50,50 @@ export function defaultConfig(name: string): ServerConfig {
 		autoStart: false,
 		restart: { onCrash: true, delaySeconds: 10, maxCrashes: 3, crashWindowMinutes: 10 },
 		backups: { enabled: false, cron: '0 4 * * *', onStartup: false, onShutdown: true, retention: 7 },
+		modpack: null,
 		accent: DEFAULT_ACCENT,
 		createdAt: new Date().toISOString()
+	};
+}
+
+function normalizeModpack(raw: unknown): ModpackConfig | null {
+	if (!raw || typeof raw !== 'object') return null;
+	const r = raw as Record<string, unknown>;
+	if (typeof r.modId !== 'number' || typeof r.fileId !== 'number') return null;
+	const str = (v: unknown, fallback: string) => (typeof v === 'string' ? v : fallback);
+	const statuses = ['pending', 'downloading', 'ready', 'error'];
+	const manual: ManualMod[] = Array.isArray(r.manual)
+		? r.manual
+				.filter(
+					(entry): entry is Record<string, unknown> => Boolean(entry) && typeof entry === 'object'
+				)
+				.filter(
+					(entry) =>
+						typeof entry.projectId === 'number' &&
+						typeof entry.fileId === 'number' &&
+						typeof entry.fileName === 'string'
+				)
+				.map((entry) => ({
+					projectId: entry.projectId as number,
+					fileId: entry.fileId as number,
+					name: str(entry.name, `Project ${entry.projectId}`),
+					fileName: path.basename(entry.fileName as string),
+					url: str(entry.url, '')
+				}))
+		: [];
+	return {
+		modId: r.modId,
+		fileId: r.fileId,
+		name: str(r.name, ''),
+		versionName: str(r.versionName, ''),
+		fileName: str(r.fileName, ''),
+		status: statuses.includes(r.status as string) ? (r.status as ModpackConfig['status']) : 'pending',
+		error: typeof r.error === 'string' ? r.error : null,
+		installedAt: typeof r.installedAt === 'string' ? r.installedAt : null,
+		manual,
+		uploaded: Array.isArray(r.uploaded)
+			? r.uploaded.filter((name): name is string => typeof name === 'string')
+			: []
 	};
 }
 
@@ -86,6 +135,7 @@ export function normalizeConfig(raw: unknown, name: string): ServerConfig {
 			onShutdown: bool(backups.onShutdown, d.backups.onShutdown),
 			retention: clamp(num(backups.retention, d.backups.retention), 1, 1000)
 		},
+		modpack: normalizeModpack(r.modpack),
 		accent: normalizeHex(r.accent) ?? d.accent,
 		createdAt: str(r.createdAt, d.createdAt)
 	};

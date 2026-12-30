@@ -8,12 +8,79 @@ import type {
 	RuntimeState,
 	ServerConfig
 } from '#lib/types.js';
+import { maybeShutdownBackup, maybeStartupBackup } from './backups.js';
 import { instanceDir, listInstances, readInstance } from './instances.js';
 import { ensureLaunchSpec } from './jars.js';
 import { JAVA_BIN } from './paths.js';
 import { updateProperties } from './properties.js';
 
 const LOG_LIMIT = 2000;
+const PID_FILE = '.panel.pid';
+
+function isAlive(pid: number): boolean {
+	try {
+		process.kill(pid, 0);
+		return true;
+	} catch {
+		return false;
+	}
+}
+
+async function pidOwnedByInstance(pid: number, dir: string): Promise<boolean> {
+	if (!isAlive(pid)) return false;
+	try {
+		const cwd = await fs.readlink(`/proc/${pid}/cwd`);
+		return cwd === dir;
+	} catch {
+		return false;
+	}
+}
+
+async function killOrphanPid(pid: number): Promise<void> {
+	try {
+		process.kill(pid, 'SIGTERM');
+	} catch {
+		return;
+	}
+	for (let attempt = 0; attempt < 50; attempt++) {
+		if (!isAlive(pid)) return;
+		await new Promise((resolve) => setTimeout(resolve, 100));
+	}
+	try {
+		process.kill(pid, 'SIGKILL');
+	} catch {
+		// already gone
+	}
+}
+
+async function clearPidFile(dir: string): Promise<void> {
+	await fs.rm(path.join(dir, PID_FILE), { force: true }).catch(() => {});
+}
+
+/** Stop servers left running by a previous panel process (pid file + matching /proc cwd). */
+async function sweepOrphans(): Promise<void> {
+	let instances;
+	try {
+		instances = await listInstances();
+	} catch {
+		return;
+	}
+	for (const { name } of instances) {
+		const dir = instanceDir(name);
+		const pidFile = path.join(dir, PID_FILE);
+		let raw: string;
+		try {
+			raw = await fs.readFile(pidFile, 'utf8');
+		} catch {
+			continue;
+		}
+		const pid = Number(raw.trim());
+		if (Number.isInteger(pid) && pid > 0 && (await pidOwnedByInstance(pid, dir))) {
+			await killOrphanPid(pid);
+		}
+		await clearPidFile(dir);
+	}
+}
 
 type LogListener = (line: LogLine) => void;
 type StateListener = (state: RuntimeState) => void;
@@ -211,6 +278,7 @@ export async function startServer(name: string, opts: { auto?: boolean } = {}): 
 
 		const log = (line: string) => appendLog(rt, line, 'system');
 		log(`${opts.auto ? 'Auto-starting' : 'Starting'} ${config.displayName}…`);
+		await maybeStartupBackup(name, config, log);
 		const spec = await ensureLaunchSpec(name, config, log);
 		const java = config.javaPath || JAVA_BIN;
 		const memoryArgs = [
@@ -225,6 +293,7 @@ export async function startServer(name: string, opts: { auto?: boolean } = {}): 
 		let spawned = false;
 		rt.process = child;
 		rt.pid = child.pid ?? null;
+		if (child.pid) await fs.writeFile(path.join(dir, PID_FILE), String(child.pid)).catch(() => {});
 		rt.startedAt = new Date().toISOString();
 		rt.status = 'running';
 		emitState(rt);
@@ -239,6 +308,7 @@ export async function startServer(name: string, opts: { auto?: boolean } = {}): 
 		child.on('error', (err) => {
 			if (!spawned) {
 				appendLog(rt, `Failed to start process: ${err.message}`, 'system');
+				void clearPidFile(dir);
 				if (rt.process === child) {
 					rt.process = null;
 					rt.pid = null;
@@ -255,9 +325,11 @@ export async function startServer(name: string, opts: { auto?: boolean } = {}): 
 			rt.process = null;
 			rt.pid = null;
 			rt.exitCode = code;
+			void clearPidFile(dir);
 			const graceful = rt.stopping;
 			rt.stopping = false;
-			rt.status = graceful ? 'stopped' : 'crashed';
+			// A requested stop stays in 'stopping' until shutdown backups finish in stopServer().
+			rt.status = graceful ? 'stopping' : 'crashed';
 			appendLog(
 				rt,
 				graceful
@@ -314,6 +386,17 @@ export async function stopServer(name: string, opts: { timeoutMs?: number } = {}
 		child.kill('SIGKILL');
 		await waitForExit(child, 5_000);
 	}
+	const log = (line: string) => appendLog(rt, line, 'system');
+	try {
+		const { config } = await readInstance(name);
+		await maybeShutdownBackup(name, config, log);
+	} catch (err) {
+		log(`Shutdown backup skipped: ${err instanceof Error ? err.message : String(err)}`);
+	}
+	if (rt.status === 'stopping') {
+		rt.status = 'stopped';
+		emitState(rt);
+	}
 }
 
 export async function killServer(name: string): Promise<void> {
@@ -324,11 +407,20 @@ export async function killServer(name: string): Promise<void> {
 	appendLog(rt, 'Killing server process', 'system');
 	child.kill('SIGKILL');
 	await waitForExit(child, 5_000);
+	if (rt.status === 'stopping') {
+		rt.status = 'stopped';
+		emitState(rt);
+	}
 }
 
 export async function restartServer(name: string): Promise<void> {
 	await stopServer(name);
 	await startServer(name);
+}
+
+/** Append a system line to a server's console (used by background jobs like modpack installs). */
+export function logSystem(name: string, line: string): void {
+	appendLog(runtimeFor(name), line, 'system');
 }
 
 export function sendCommand(name: string, command: string): boolean {
@@ -340,20 +432,37 @@ export function sendCommand(name: string, command: string): boolean {
 }
 
 export async function forgetRuntime(name: string): Promise<void> {
+	let dir: string;
+	try {
+		dir = instanceDir(name);
+	} catch {
+		return;
+	}
 	const rt = runtimes.get(name);
-	if (!rt) return;
-	if (rt.restartTimer) {
-		clearTimeout(rt.restartTimer);
-		rt.restartTimer = null;
-		rt.restartAt = null;
+	if (rt) {
+		if (rt.restartTimer) {
+			clearTimeout(rt.restartTimer);
+			rt.restartTimer = null;
+			rt.restartAt = null;
+		}
+		const child = rt.process;
+		if (child) {
+			rt.stopping = true;
+			child.kill('SIGKILL');
+			await waitForExit(child, 5_000);
+		}
+		runtimes.delete(name);
 	}
-	const child = rt.process;
-	if (child) {
-		rt.stopping = true;
-		child.kill('SIGKILL');
-		await waitForExit(child, 5_000);
+	// Also handle a server started by a previous panel process.
+	try {
+		const pid = Number((await fs.readFile(path.join(dir, PID_FILE), 'utf8')).trim());
+		if (Number.isInteger(pid) && pid > 0 && (await pidOwnedByInstance(pid, dir))) {
+			await killOrphanPid(pid);
+		}
+		await clearPidFile(dir);
+	} catch {
+		// no pid file
 	}
-	runtimes.delete(name);
 }
 
 export async function autostartAll(): Promise<void> {
@@ -374,5 +483,8 @@ export async function autostartAll(): Promise<void> {
 
 if (!store.__mcPanelAutostarted) {
 	store.__mcPanelAutostarted = true;
-	setTimeout(() => void autostartAll(), 1500);
+	setTimeout(async () => {
+		await sweepOrphans();
+		await autostartAll();
+	}, 1500);
 }

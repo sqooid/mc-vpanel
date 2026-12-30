@@ -11,7 +11,7 @@
 	import * as Select from '#lib/components/ui/select/index.js';
 	import { Switch } from '#lib/components/ui/switch/index.js';
 	import AccentPicker from '#lib/components/accent-picker.svelte';
-	import { LOADERS, type Loader, type ServerConfig } from '#lib/types.js';
+	import { LOADER_LABELS, LOADERS, type Loader, type ServerConfig } from '#lib/types.js';
 	import type { PageProps } from './$types';
 
 	let { data }: PageProps = $props();
@@ -29,6 +29,8 @@
 	let restart = $state({ onCrash: true, delaySeconds: 10, maxCrashes: 3, crashWindowMinutes: 10 });
 	let saving = $state(false);
 	let deleteOpen = $state(false);
+
+	const loaderItems = LOADERS.map((item) => ({ value: item, label: LOADER_LABELS[item] }));
 
 	// Sync form fields whenever the loaded instance changes (save, navigation, ...).
 	$effect(() => {
@@ -135,13 +137,20 @@
 		<Card.Content class="grid gap-4 sm:grid-cols-3">
 			<div class="grid gap-1.5">
 				<Label for="loader">Loader</Label>
-				<Select.Root type="single" value={loader} onValueChange={(v) => (loader = v as Loader)}>
+				<Select.Root
+					type="single"
+					items={loaderItems}
+					value={loader}
+					onValueChange={(v) => (loader = v as Loader)}
+				>
 					<Select.Trigger id="loader" class="w-full">
 						<Select.Value placeholder="Loader" />
 					</Select.Trigger>
 					<Select.Content>
 						{#each LOADERS as item (item)}
-							<Select.Item value={item} label={item}>{item}</Select.Item>
+							<Select.Item value={item} label={LOADER_LABELS[item]}>
+								{LOADER_LABELS[item]}
+							</Select.Item>
 						{/each}
 					</Select.Content>
 				</Select.Root>
@@ -178,11 +187,11 @@
 			</div>
 			<div class="grid gap-1.5">
 				<Label for="min-memory">Min memory (MB)</Label>
-				<Input id="min-memory" type="number" min={128} step={256} bind:value={minMemoryMb} />
+				<Input id="min-memory" type="number" min={128} step={128} bind:value={minMemoryMb} />
 			</div>
 			<div class="grid gap-1.5">
 				<Label for="max-memory">Max memory (MB)</Label>
-				<Input id="max-memory" type="number" min={128} step={256} bind:value={maxMemoryMb} />
+				<Input id="max-memory" type="number" min={128} step={128} bind:value={maxMemoryMb} />
 			</div>
 		</Card.Content>
 	</Card.Root>
@@ -246,10 +255,12 @@
 		</Card.Description>
 	</Card.Header>
 	<Card.Content>
-		<Button variant="destructive" onclick={() => (deleteOpen = true)}>
-			<Trash2Icon />
-			Delete server
-		</Button>
+		<div>
+			<Button variant="destructive" onclick={() => (deleteOpen = true)}>
+				<Trash2Icon />
+				Delete server
+			</Button>
+		</div>
 	</Card.Content>
 </Card.Root>
 

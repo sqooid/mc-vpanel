@@ -1,0 +1,11 @@
+- curseforge modpack browser during server creation. shows links to mods that must be downloaded manually with an input to upload those files
+ - online file browser and text editor (use the vscode-looking browser editor)
+ - multiple server instances (created in subdirectories in ../servers/ directory by default)
+ - automatic forge/neoforge/fabric server jar downloading
+ - automatic backups (cron, startup/shutdown) configuration
+ - automatic restarts
+ - server console
+ - ui for server.properties
+ - dropdown in top left to choose which server instance we are looking at.
+ - use bun and sveltekit and shadcn. with a configurable light/dark mode and theme colors for each server instance
+ - option to create/edit/disable user-level systemd to auto-start the server (lifecycle options)

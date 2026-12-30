@@ -1,5 +1,7 @@
 import { json } from '@sveltejs/kit';
-import { createInstance, InstanceError, listInstances } from '#lib/server/instances.js';
+import { syncBackupScheduler } from '#lib/server/backups.js';
+import { createInstance, InstanceError, listInstances, readInstance } from '#lib/server/instances.js';
+import { startModpackInstall } from '#lib/server/modpack.js';
 import type { RequestHandler } from './$types';
 
 export const GET: RequestHandler = async () => {
@@ -13,6 +15,10 @@ export const POST: RequestHandler = async ({ request }) => {
 		if (typeof body?.name !== 'string') {
 			return json({ error: 'Missing server name' }, { status: 400 });
 		}
+		const modpackInput =
+			body.modpack && typeof body.modpack === 'object'
+				? (body.modpack as { modId?: unknown; fileId?: unknown })
+				: null;
 		const instance = await createInstance({
 			name: body.name,
 			displayName: body.displayName as string | undefined,
@@ -29,7 +35,17 @@ export const POST: RequestHandler = async ({ request }) => {
 			backups: body.backups as never,
 			accent: body.accent as string | undefined
 		});
-		return json(instance, { status: 201 });
+		if (
+			modpackInput &&
+			typeof modpackInput.modId === 'number' &&
+			typeof modpackInput.fileId === 'number' &&
+			Number.isInteger(modpackInput.modId) &&
+			Number.isInteger(modpackInput.fileId)
+		) {
+			startModpackInstall(instance.name, modpackInput.modId, modpackInput.fileId);
+		}
+		await syncBackupScheduler();
+		return json(await readInstance(instance.name), { status: 201 });
 	} catch (err) {
 		if (err instanceof InstanceError) return json({ error: err.message }, { status: err.status });
 		return json(

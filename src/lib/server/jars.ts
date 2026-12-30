@@ -38,10 +38,16 @@ async function download(url: string, dest: string, log: LogFn, label: string): P
 	log(`Downloaded ${label}`);
 }
 
-function runInstaller(java: string, dir: string, installer: string, log: LogFn): Promise<void> {
+function runInstaller(
+	java: string,
+	dir: string,
+	installer: string,
+	args: string[],
+	log: LogFn
+): Promise<void> {
 	log('Running server installer (this can take a few minutes)…');
 	const { promise, resolve, reject } = Promise.withResolvers<void>();
-	const child = spawn(java, ['-jar', installer, '--installServer'], { cwd: dir });
+	const child = spawn(java, ['-jar', installer, ...args], { cwd: dir });
 	const relay = (chunk: Buffer) => {
 		for (const line of chunk.toString('utf8').split(/\r?\n/)) {
 			if (line.trim()) log(line);
@@ -133,8 +139,22 @@ export async function ensureLaunchSpec(
 		if (!lv) throw new Error('Fabric loader version is not set');
 		const jar = path.join(dir, 'fabric-server-launch.jar');
 		if (!(await exists(jar))) {
-			const url = `https://meta.fabricmc.net/v2/versions/loader/${encodeURIComponent(mc)}/${encodeURIComponent(lv)}/server/jar`;
-			await download(url, jar, log, `Fabric server launcher (${mc} / ${lv})`);
+			const installerMeta = await fetch('https://meta.fabricmc.net/v2/versions/installer');
+			if (!installerMeta.ok) throw new Error('Could not fetch Fabric installer metadata');
+			const installers = (await installerMeta.json()) as { url: string; version: string; stable?: boolean }[];
+			const installerInfo = installers.find((entry) => entry.stable) ?? installers[0];
+			if (!installerInfo) throw new Error('No Fabric installer available');
+			const installer = path.join(dir, 'fabric-installer.jar');
+			await download(installerInfo.url, installer, log, `Fabric installer ${installerInfo.version}`);
+			await runInstaller(
+				java,
+				dir,
+				installer,
+				['server', '-mcversion', mc, '-loader', lv, '-downloadMinecraft', '-dir', dir],
+				log
+			);
+			await fs.rm(installer, { force: true });
+			if (!(await exists(jar))) throw new Error('Fabric installer finished but fabric-server-launch.jar is missing');
 		}
 		return { executable: java, args: ['-jar', 'fabric-server-launch.jar', 'nogui'] };
 	}
@@ -150,7 +170,7 @@ export async function ensureLaunchSpec(
 			const url = `https://maven.minecraftforge.net/net/minecraftforge/forge/${encodeURIComponent(version)}/forge-${version}-installer.jar`;
 			const installer = path.join(dir, 'installer.jar');
 			await download(url, installer, log, `Forge ${version} installer`);
-			await runInstaller(java, dir, installer, log);
+			await runInstaller(java, dir, installer, ['--installServer'], log);
 			await fs.rm(installer, { force: true });
 			await fs.rm(`${installer}.log`, { force: true });
 			argFile = await findArgFile(dir, artifactDir);
@@ -169,7 +189,7 @@ export async function ensureLaunchSpec(
 			const url = `https://maven.neoforged.net/releases/net/neoforged/neoforge/${encodeURIComponent(lv)}/neoforge-${lv}-installer.jar`;
 			const installer = path.join(dir, 'installer.jar');
 			await download(url, installer, log, `NeoForge ${lv} installer`);
-			await runInstaller(java, dir, installer, log);
+			await runInstaller(java, dir, installer, ['--installServer'], log);
 			await fs.rm(installer, { force: true });
 			await fs.rm(`${installer}.log`, { force: true });
 			argFile = await findArgFile(dir, artifactDir);

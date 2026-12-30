@@ -31,6 +31,14 @@ export async function readProperties(dir: string): Promise<Record<string, string
 	}
 }
 
+export async function writeProperties(
+	dir: string,
+	properties: Record<string, string>
+): Promise<Record<string, string>> {
+	await fs.writeFile(path.join(dir, 'server.properties'), serializeProperties(properties));
+	return properties;
+}
+
 export async function updateProperties(
 	dir: string,
 	patch: Record<string, string>

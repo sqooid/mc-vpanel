@@ -1,4 +1,5 @@
 import { json } from '@sveltejs/kit';
+import { isValidCron, syncBackupScheduler } from '#lib/server/backups.js';
 import { deleteInstance, InstanceError, readInstance, updateInstance } from '#lib/server/instances.js';
 import { forgetRuntime } from '#lib/server/process.js';
 import type { ServerConfig } from '#lib/types.js';
@@ -23,7 +24,13 @@ export const GET: RequestHandler = async ({ params }) => {
 export const PATCH: RequestHandler = async ({ params, request }) => {
 	try {
 		const patch = (await request.json()) as Partial<ServerConfig>;
-		return json(await updateInstance(params.name, patch));
+		const cron = patch.backups?.cron;
+		if (typeof cron === 'string' && cron.trim() && !isValidCron(cron.trim())) {
+			return json({ error: `Invalid cron expression: ${cron}` }, { status: 400 });
+		}
+		const updated = await updateInstance(params.name, patch);
+		await syncBackupScheduler();
+		return json(updated);
 	} catch (err) {
 		return errorResponse(err);
 	}
@@ -36,6 +43,7 @@ export const DELETE: RequestHandler = async ({ params, url }) => {
 		}
 		await forgetRuntime(params.name);
 		await deleteInstance(params.name);
+		await syncBackupScheduler();
 		return json({ ok: true });
 	} catch (err) {
 		return errorResponse(err);

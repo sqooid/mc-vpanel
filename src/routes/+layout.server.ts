@@ -9,7 +9,8 @@ export const load: LayoutServerLoad = async () => {
 		displayName: i.config.displayName,
 		accent: i.config.accent,
 		loader: i.config.loader,
-		mcVersion: i.config.mcVersion
+		mcVersion: i.config.mcVersion,
+		autoStart: i.config.autoStart
 	}));
 	return { servers };
 };

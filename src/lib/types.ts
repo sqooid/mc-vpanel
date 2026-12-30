@@ -1,6 +1,13 @@
 export const LOADERS = ['vanilla', 'fabric', 'forge', 'neoforge'] as const;
 export type Loader = (typeof LOADERS)[number];
 
+export const LOADER_LABELS: Record<Loader, string> = {
+	vanilla: 'Vanilla',
+	fabric: 'Fabric',
+	forge: 'Forge',
+	neoforge: 'NeoForge'
+};
+
 export type ServerStatus = 'stopped' | 'starting' | 'running' | 'stopping' | 'crashed';
 
 export interface RestartConfig {
@@ -18,6 +25,29 @@ export interface BackupConfig {
 	retention: number;
 }
 
+export interface ManualMod {
+	projectId: number;
+	fileId: number;
+	name: string;
+	fileName: string;
+	url: string;
+}
+
+export type ModpackStatus = 'pending' | 'downloading' | 'ready' | 'error';
+
+export interface ModpackConfig {
+	modId: number;
+	fileId: number;
+	name: string;
+	versionName: string;
+	fileName: string;
+	status: ModpackStatus;
+	error: string | null;
+	installedAt: string | null;
+	manual: ManualMod[];
+	uploaded: string[];
+}
+
 export interface ServerConfig {
 	displayName: string;
 	loader: Loader;
@@ -31,6 +61,7 @@ export interface ServerConfig {
 	autoStart: boolean;
 	restart: RestartConfig;
 	backups: BackupConfig;
+	modpack: ModpackConfig | null;
 	accent: string;
 	createdAt: string;
 }
@@ -46,6 +77,7 @@ export interface ServerSummary {
 	accent: string;
 	loader: Loader;
 	mcVersion: string;
+	autoStart: boolean;
 }
 
 export type LogSource = 'stdout' | 'stderr' | 'system';
@@ -70,4 +102,57 @@ export interface RuntimeState {
 
 export interface RuntimeSnapshot extends RuntimeState {
 	logs: LogLine[];
+}
+
+export interface FileEntry {
+	name: string;
+	path: string;
+	type: 'file' | 'dir';
+	size: number;
+	mtimeMs: number;
+}
+
+export interface BackupInfo {
+	file: string;
+	size: number;
+	mtimeMs: number;
+	createdAt: string;
+}
+
+export interface SystemdUnitStatus {
+	exists: boolean;
+	fragmentPath: string | null;
+	loadState: string;
+	activeState: string;
+	subState: string;
+	unitFileState: string;
+	mainPid: number | null;
+}
+
+export interface SystemdStatus {
+	available: boolean;
+	linger: boolean | null;
+	unit: SystemdUnitStatus;
+	content: string | null;
+	defaultContent: string;
+	error?: string;
+}
+
+export interface CfModpack {
+	id: number;
+	name: string;
+	slug: string;
+	summary: string;
+	logoUrl: string | null;
+	downloadCount: number;
+}
+
+export interface CfModpackFile {
+	id: number;
+	displayName: string;
+	fileName: string;
+	releaseType: number;
+	gameVersions: string[];
+	fileDate: string;
+	fileLength: number;
 }

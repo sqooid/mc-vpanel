@@ -7,23 +7,52 @@
 	import { Label } from '#lib/components/ui/label/index.js';
 	import * as Select from '#lib/components/ui/select/index.js';
 	import AccentPicker from '#lib/components/accent-picker.svelte';
+	import ModpackBrowser from '#lib/components/modpack-browser.svelte';
 	import { DEFAULT_ACCENT } from '#lib/theme.js';
-	import { LOADERS, type Loader } from '#lib/types.js';
+	import { LOADER_LABELS, LOADERS, type CfModpack, type Loader } from '#lib/types.js';
 
 	let { open = $bindable(false) }: { open: boolean } = $props();
 
 	let name = $state('');
 	let displayName = $state('');
+	let source = $state<'manual' | 'modpack'>('manual');
 	let loader = $state<Loader>('neoforge');
 	let mcVersion = $state('');
 	let loaderVersion = $state('');
 	let port = $state(25565);
 	let maxMemoryMb = $state(4096);
 	let accent = $state(DEFAULT_ACCENT);
+	let selectedMod = $state<CfModpack | null>(null);
+	let selectedFileId = $state<number | null>(null);
 	let submitting = $state(false);
+
+	const sourceItems = [
+		{ value: 'manual', label: 'Manual (loader + version)' },
+		{ value: 'modpack', label: 'CurseForge modpack' }
+	];
+	const loaderItems = LOADERS.map((loader) => ({ value: loader, label: LOADER_LABELS[loader] }));
+
+	function reset() {
+		name = '';
+		displayName = '';
+		source = 'manual';
+		loader = 'neoforge';
+		mcVersion = '';
+		loaderVersion = '';
+		port = 25565;
+		maxMemoryMb = 4096;
+		accent = DEFAULT_ACCENT;
+		selectedMod = null;
+		selectedFileId = null;
+	}
 
 	async function submit(event: SubmitEvent) {
 		event.preventDefault();
+		const useModpack = source === 'modpack';
+		if (useModpack && (!selectedMod || selectedFileId === null)) {
+			toast.error('Choose a CurseForge modpack and a version');
+			return;
+		}
 		submitting = true;
 		try {
 			const res = await fetch('/api/servers', {
@@ -32,20 +61,22 @@
 				body: JSON.stringify({
 					name: name.trim().toLowerCase(),
 					displayName: displayName.trim(),
-					loader,
-					mcVersion: mcVersion.trim(),
-					loaderVersion: loaderVersion.trim(),
+					loader: useModpack ? 'neoforge' : loader,
+					mcVersion: useModpack ? '' : mcVersion.trim(),
+					loaderVersion: useModpack ? '' : loaderVersion.trim(),
 					port,
 					maxMemoryMb,
-					accent
+					accent,
+					modpack: useModpack ? { modId: selectedMod!.id, fileId: selectedFileId } : undefined
 				})
 			});
 			const body = await res.json();
 			if (!res.ok) throw new Error(body.error ?? 'Failed to create server');
 			open = false;
+			reset();
 			await invalidateAll();
 			toast.success(`Created server "${body.config.displayName}"`);
-			await goto(`/servers/${encodeURIComponent(body.name)}`);
+			await goto(`/servers/${encodeURIComponent(body.name)}${useModpack ? '/modpacks' : ''}`);
 		} catch (err) {
 			toast.error(err instanceof Error ? err.message : 'Failed to create server');
 		} finally {
@@ -55,7 +86,7 @@
 </script>
 
 <Dialog.Root bind:open>
-	<Dialog.Content class="sm:max-w-lg">
+	<Dialog.Content class="max-h-[88svh] overflow-y-auto sm:max-w-xl">
 		<Dialog.Header>
 			<Dialog.Title>New server</Dialog.Title>
 			<Dialog.Description>
@@ -80,42 +111,74 @@
 				</div>
 			</div>
 
-			<div class="grid gap-4 sm:grid-cols-2">
-				<div class="grid gap-1.5">
-					<Label for="create-loader">Loader</Label>
-					<Select.Root
-						type="single"
-						value={loader}
-						onValueChange={(v) => (loader = v as Loader)}
-					>
-						<Select.Trigger id="create-loader" class="w-full">
-							<Select.Value placeholder="Loader" />
-						</Select.Trigger>
-						<Select.Content>
-							{#each LOADERS as item (item)}
-								<Select.Item value={item} label={item}>{item}</Select.Item>
-							{/each}
-						</Select.Content>
-					</Select.Root>
-				</div>
-				<div class="grid gap-1.5">
-					<Label for="create-mc">Minecraft version</Label>
-					<Input id="create-mc" placeholder="1.21.1" required bind:value={mcVersion} />
-				</div>
+			<div class="grid gap-1.5">
+				<Label for="create-source">Server type</Label>
+				<Select.Root
+					type="single"
+					items={sourceItems}
+					value={source}
+					onValueChange={(v) => (source = String(v) === 'modpack' ? 'modpack' : 'manual')}
+				>
+					<Select.Trigger id="create-source" class="w-full">
+						<Select.Value placeholder="Server type" />
+					</Select.Trigger>
+					<Select.Content>
+						<Select.Item value="manual" label="Manual (loader + version)">Manual (loader + version)</Select.Item>
+						<Select.Item value="modpack" label="CurseForge modpack">CurseForge modpack</Select.Item>
+					</Select.Content>
+				</Select.Root>
 			</div>
 
-			{#if loader !== 'vanilla'}
+			{#if source === 'modpack'}
 				<div class="grid gap-1.5">
-					<Label for="create-lv">
-						{loader === 'fabric' ? 'Fabric loader version' : `${loader} version`}
-					</Label>
-					<Input
-						id="create-lv"
-						placeholder={loader === 'fabric' ? '0.16.10' : loader === 'forge' ? '47.3.0' : '21.1.90'}
-						required
-						bind:value={loaderVersion}
-					/>
+					<Label>CurseForge modpack</Label>
+					<ModpackBrowser bind:selectedMod bind:selectedFileId />
+					<p class="text-muted-foreground text-xs">
+						The loader and Minecraft version are set from the modpack manifest. Mods that cannot be
+						downloaded automatically will be listed on the Modpacks page with links and upload fields.
+					</p>
 				</div>
+			{:else}
+				<div class="grid gap-4 sm:grid-cols-2">
+					<div class="grid gap-1.5">
+						<Label for="create-loader">Loader</Label>
+						<Select.Root
+							type="single"
+							items={loaderItems}
+							value={loader}
+							onValueChange={(v) => (loader = String(v) as Loader)}
+						>
+							<Select.Trigger id="create-loader" class="w-full">
+								<Select.Value placeholder="Loader" />
+							</Select.Trigger>
+							<Select.Content>
+								{#each LOADERS as item (item)}
+									<Select.Item value={item} label={LOADER_LABELS[item]}>
+										{LOADER_LABELS[item]}
+									</Select.Item>
+								{/each}
+							</Select.Content>
+						</Select.Root>
+					</div>
+					<div class="grid gap-1.5">
+						<Label for="create-mc">Minecraft version</Label>
+						<Input id="create-mc" placeholder="1.21.1" required bind:value={mcVersion} />
+					</div>
+				</div>
+
+				{#if loader !== 'vanilla'}
+					<div class="grid gap-1.5">
+						<Label for="create-lv">
+							{loader === 'fabric' ? 'Fabric loader version' : `${loader} version`}
+						</Label>
+						<Input
+							id="create-lv"
+							placeholder={loader === 'fabric' ? '0.20.1' : loader === 'forge' ? '47.3.0' : '21.1.90'}
+							required
+							bind:value={loaderVersion}
+						/>
+					</div>
+				{/if}
 			{/if}
 
 			<div class="grid gap-4 sm:grid-cols-2">

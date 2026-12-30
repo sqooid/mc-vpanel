@@ -8,6 +8,10 @@
 
 	const sections = [
 		{ href: 'console', label: 'Console' },
+		{ href: 'files', label: 'Files' },
+		{ href: 'properties', label: 'server.properties' },
+		{ href: 'backups', label: 'Backups' },
+		{ href: 'modpacks', label: 'Modpacks' },
 		{ href: 'settings', label: 'Settings' }
 	];
 

@@ -1,6 +1,6 @@
 import { json } from '@sveltejs/kit';
 import { instanceDir, InstanceError, readInstance } from '#lib/server/instances.js';
-import { readProperties, updateProperties } from '#lib/server/properties.js';
+import { readProperties, writeProperties } from '#lib/server/properties.js';
 import type { RequestHandler } from './$types';
 
 function errorResponse(err: unknown) {
@@ -27,13 +27,13 @@ export const PATCH: RequestHandler = async ({ params, request }) => {
 		if (!body || typeof body !== 'object' || Array.isArray(body)) {
 			return json({ error: 'Expected an object of property values' }, { status: 400 });
 		}
-		const patch: Record<string, string> = {};
+		const next: Record<string, string> = {};
 		for (const [key, value] of Object.entries(body)) {
 			if (typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean') {
-				patch[key] = String(value);
+				next[key] = String(value);
 			}
 		}
-		const properties = await updateProperties(instanceDir(params.name), patch);
+		const properties = await writeProperties(instanceDir(params.name), next);
 		return json({ properties });
 	} catch (err) {
 		return errorResponse(err);

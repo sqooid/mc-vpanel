@@ -6,7 +6,7 @@
 	import CheckIcon from '@lucide/svelte/icons/check';
 	import ChevronsUpDownIcon from '@lucide/svelte/icons/chevrons-up-down';
 	import PlusIcon from '@lucide/svelte/icons/plus';
-	import type { ServerSummary } from '#lib/types.js';
+	import { LOADER_LABELS, type ServerSummary } from '#lib/types.js';
 
 	let { servers, current }: { servers: ServerSummary[]; current: string | null } = $props();
 
@@ -49,7 +49,7 @@
 				></span>
 				<span class="flex-1 truncate">{server.displayName}</span>
 				<span class="text-muted-foreground text-xs">
-					{server.loader}{server.mcVersion ? ` ${server.mcVersion}` : ''}
+					{LOADER_LABELS[server.loader]}{server.mcVersion ? ` ${server.mcVersion}` : ''}
 				</span>
 				{#if server.name === current}
 					<CheckIcon class="size-4" />

@@ -1,6 +1,6 @@
 # MC Panel
 
-Web UI for managing modded Minecraft servers. SvelteKit + Bun + shadcn-svelte (Tailwind v4), server-side code runs on Node (`@sveltejs/adapter-node`).
+Web UI for managing modded Minecraft servers. SvelteKit + Bun + shadcn-svelte (Tailwind v4); the production server runs on Node via `@sveltejs/adapter-node`.
 
 ## Development
 
@@ -8,41 +8,51 @@ Web UI for managing modded Minecraft servers. SvelteKit + Bun + shadcn-svelte (T
 bun install
 bun run dev --host        # dev server (default :5173)
 bun run check             # svelte-check
-bun run build && bun run start   # production build + node build/
+bun run build && bun run start   # production build, served from build/ (loads .env)
 ```
+
+Java is required to run servers (`java` on PATH or `JAVA_BIN`, or per-server `javaPath` in Settings).
+
+## Environment (.env)
+
+Copy `.env.example` to `.env` (loaded by both `vite dev` and the built server):
+
+- `MC_SERVERS_DIR` — root of server instances, default `../servers` relative to the panel directory
+- `JAVA_BIN` — Java executable, default `java`
+- `CURSEFORGE_API_KEY` — CurseForge API key for the modpack browser (https://console.curseforge.com)
 
 ## Layout
 
 ```
-panel/                     this app
-../servers/<name>/         one directory per server instance (default; override with MC_SERVERS_DIR)
-../servers/<name>/panel.json  per-instance panel config (loader, versions, port, memory, theme, restarts, backups)
-src/lib/types.ts           shared config/types (ServerConfig, ServerInstance, Loader, ...)
-src/lib/theme.ts           accent presets, per-server CSS variables, contrast
-src/lib/server/paths.ts    resolved directories + JAVA_BIN
-src/lib/server/instances.ts instance registry: list/read/create/update/delete
-src/routes/api/            REST endpoints (json)
-src/routes/servers/[name]/ per-server pages (theme accent applied by layout)
-src/lib/components/ui/     shadcn-svelte components
+panel/                              this app
+../servers/<name>/                  one directory per server instance
+../servers/<name>/panel.json        per-instance panel config (loader, versions, port, memory, theme, restarts, backups, modpack)
+src/lib/types.ts                    shared config/types
+src/lib/theme.ts                    accent presets, per-server CSS variables, contrast
+src/lib/server/instances.ts         instance registry: list/read/create/update/delete
+src/lib/server/process.ts           process manager: start/stop/restart, console ring buffer, SSE, crash auto-restart, pid files
+src/lib/server/jars.ts              server jar/installer download for vanilla, Fabric, Forge, NeoForge
+src/lib/server/properties.ts        server.properties parse/serialize (port synced from panel config on start)
+src/lib/server/files.ts             safe file browser/editor/upload/download operations
+src/lib/server/backups.ts           tar.gz backups, retention, cron (croner), startup/shutdown hooks
+src/lib/server/curseforge.ts        CurseForge API client (modpack search, files, download URLs)
+src/lib/server/modpack.ts           modpack installer: zip -> manifest -> overrides + mods, manual-download list
+src/lib/server/systemd.ts           user-level systemd unit management (mc-panel.service)
+src/routes/api/                     REST + SSE endpoints
+src/routes/servers/[name]/         per-server pages: console, files, properties, backups, modpacks, settings
+src/routes/lifecycle/               panel systemd service + per-server auto-start
+src/lib/components/ui/              shadcn-svelte components
 ```
 
-## Environment (.env)
+## Features
 
-Copy `.env.example` to `.env`:
-
-- `MC_SERVERS_DIR` — root of server instances, default `../servers` relative to the panel directory
-- `JAVA_BIN` — Java executable, default `java`
-- `CURSEFORGE_API_KEY` — for the CurseForge modpack browser (needs an API key from console.curseforge.com)
-
-`@sveltejs/adapter-node` also reads `PORT`, `HOST`, `ORIGIN`.
-
-## Planned features
-
-- [x] Foundation: SvelteKit + Bun + shadcn-svelte, instance registry, server dropdown (top left), light/dark/system mode, per-server accent color, create/edit/delete instances
-- [ ] Server console (process manager, live log stream, command input)
-- [ ] Automatic Forge/NeoForge/Fabric/vanilla server jar download + install
-- [ ] Online file browser and Monaco-style text editor
-- [ ] `server.properties` form UI
-- [ ] CurseForge modpack browser with manual-download links + upload for restricted mods
-- [ ] Backups (manual, cron, on startup, on shutdown) with retention
-- [ ] Automatic restart on crash + scheduled restarts
+- **Multiple instances**: subdirectories under `../servers/` (or `MC_SERVERS_DIR`), create/edit/delete from the UI; top-left dropdown switches instances and keeps the current tab.
+- **Theming**: light/dark/system mode; per-instance accent color (preset swatches or custom hex) applied to the whole UI.
+- **Console**: live SSE log stream, command input with history, Start/Stop/Restart controls and live status.
+- **Server jars**: automatic download/install for vanilla (Mojang manifest), Fabric (Fabric installer CLI), Forge and NeoForge (installers, `unix_args.txt` / legacy jar / `run.sh`).
+- **Automatic restarts**: restarts on unexpected exit with configurable delay, crash window and max crashes; countdown shown in the controls.
+- **Backups**: manual "Backup now", cron schedule (5-field cron via croner), before-startup and after-shutdown backups, retention count, download/delete. Archives `tar.gz` of worlds/mods/configs; skips `libraries`, `logs`, `cache`, `backups`.
+- **Files**: directory browser, upload/download, rename/delete/mkdir, and a VS Code-style CodeMirror editor (syntax highlighting for json/js/xml/properties/toml/yaml/sh, Ctrl+S save, dark/light aware).
+- **server.properties**: grouped form UI for common settings (gameplay, world, network, whitelist, RCON...), plus editable "other properties" for unknown/modded keys; the port is managed from Settings.
+- **Modpacks**: CurseForge modpack browser during server creation (and from the Modpacks tab). Downloads the pack, extracts overrides, derives loader/Minecraft version from the manifest, downloads mods automatically; mods the API does not allow downloading are listed with CurseForge links and upload inputs (stored into `mods/<filename>`).
+- **Lifecycle**: manage a user-level systemd unit `mc-panel.service` (create, edit unit text, enable/disable at boot, start/stop/restart, remove) and toggle per-server auto-start (servers start with the panel; orphaned server processes from a previous panel run are stopped on panel startup).

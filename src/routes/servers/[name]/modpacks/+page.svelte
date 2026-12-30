@@ -1,0 +1,249 @@
+<script lang="ts">
+	import { onMount } from 'svelte';
+	import { toast } from 'svelte-sonner';
+	import CircleCheckIcon from '@lucide/svelte/icons/circle-check';
+	import ExternalLinkIcon from '@lucide/svelte/icons/external-link';
+	import PackageIcon from '@lucide/svelte/icons/package';
+	import UploadIcon from '@lucide/svelte/icons/upload';
+	import { Badge } from '#lib/components/ui/badge/index.js';
+	import { Button, buttonVariants } from '#lib/components/ui/button/index.js';
+	import * as Card from '#lib/components/ui/card/index.js';
+	import ModpackBrowser from '#lib/components/modpack-browser.svelte';
+	import type { CfModpack, ModpackConfig } from '#lib/types.js';
+	import { cn } from '#lib/utils.js';
+	import type { PageProps } from './$types';
+
+	let { data }: PageProps = $props();
+	const apiBase = $derived(`/api/servers/${encodeURIComponent(data.instance.name)}`);
+
+	let modpack = $state<ModpackConfig | null>(null);
+	let active = $state(false);
+	let loaded = $state(false);
+	let showPicker = $state(false);
+	let selectedMod = $state<CfModpack | null>(null);
+	let selectedFileId = $state<number | null>(null);
+	let installing = $state(false);
+	let uploadingId = $state<number | null>(null);
+
+	async function load() {
+		try {
+			const res = await fetch(`${apiBase}/modpack`);
+			const body = await res.json();
+			if (!res.ok) throw new Error(body.error ?? 'Failed to load modpack status');
+			modpack = body.modpack;
+			active = body.active;
+			loaded = true;
+			if (!modpack) showPicker = true;
+		} catch (err) {
+			loaded = true;
+			toast.error(err instanceof Error ? err.message : 'Failed to load modpack status');
+		}
+	}
+
+	onMount(() => {
+		void load();
+		const timer = setInterval(() => {
+			const busy = active || modpack?.status === 'pending' || modpack?.status === 'downloading';
+			if (busy) void load();
+		}, 2000);
+		return () => clearInterval(timer);
+	});
+
+	async function install(event: SubmitEvent) {
+		event.preventDefault();
+		if (!selectedMod || selectedFileId === null) {
+			toast.error('Choose a CurseForge modpack and version');
+			return;
+		}
+		installing = true;
+		try {
+			const res = await fetch(`${apiBase}/modpack`, {
+				method: 'POST',
+				headers: { 'content-type': 'application/json' },
+				body: JSON.stringify({ action: 'install', modId: selectedMod.id, fileId: selectedFileId })
+			});
+			const body = await res.json();
+			if (!res.ok) throw new Error(body.error ?? 'Failed to start modpack install');
+			toast.success('Modpack install started — follow progress in the Console.');
+			showPicker = false;
+			active = true;
+			await load();
+		} catch (err) {
+			toast.error(err instanceof Error ? err.message : 'Failed to start modpack install');
+		} finally {
+			installing = false;
+		}
+	}
+
+	async function uploadManual(fileId: number, fileName: string, event: Event) {
+		const input = event.currentTarget as HTMLInputElement;
+		const file = input.files?.[0];
+		input.value = '';
+		if (!file) return;
+		uploadingId = fileId;
+		try {
+			const res = await fetch(`${apiBase}/modpack/upload?fileId=${fileId}`, {
+				method: 'POST',
+				body: file
+			});
+			const body = await res.json();
+			if (!res.ok) throw new Error(body.error ?? 'Upload failed');
+			if (body.modpack) modpack = body.modpack;
+			toast.success(`Uploaded ${fileName}`);
+		} catch (err) {
+			toast.error(err instanceof Error ? err.message : 'Upload failed');
+		} finally {
+			uploadingId = null;
+		}
+	}
+
+	const statusVariant = $derived(
+		modpack?.status === 'ready'
+			? 'default'
+			: modpack?.status === 'error'
+				? 'destructive'
+				: 'secondary'
+	);
+	const manualRemaining = $derived(
+		modpack ? modpack.manual.filter((item) => !modpack?.uploaded.includes(item.fileName)).length : 0
+	);
+
+	function isUploaded(fileName: string): boolean {
+		return modpack?.uploaded.includes(fileName) ?? false;
+	}
+</script>
+
+<div class="grid gap-6">
+	{#if loaded && modpack}
+		<Card.Root>
+			<Card.Header>
+				<div class="flex flex-wrap items-start justify-between gap-3">
+					<div class="flex items-start gap-3">
+						<PackageIcon class="text-primary mt-0.5 size-5" />
+						<div>
+							<Card.Title class="flex flex-wrap items-center gap-2">
+								<span>{modpack.name || `CurseForge modpack #${modpack.modId}`}</span>
+								<Badge variant={statusVariant}>{modpack.status}</Badge>
+							</Card.Title>
+							<Card.Description>
+								{modpack.versionName || `File ${modpack.fileId}`}
+								{#if modpack.installedAt}
+									· installed {new Date(modpack.installedAt).toLocaleString()}
+								{/if}
+							</Card.Description>
+						</div>
+					</div>
+					<div class="flex items-center gap-2">
+						<Button size="sm" variant="outline" href={`/servers/${encodeURIComponent(data.instance.name)}/console`}>
+							Console logs
+						</Button>
+						<Button size="sm" variant="outline" onclick={() => (showPicker = !showPicker)}>
+							{showPicker ? 'Close picker' : 'Install different version'}
+						</Button>
+					</div>
+				</div>
+			</Card.Header>
+			{#if modpack.error || active || modpack.status === 'downloading' || modpack.status === 'pending'}
+				<Card.Content class="grid gap-2">
+					{#if modpack.status === 'downloading' || modpack.status === 'pending' || active}
+						<p class="text-muted-foreground text-sm">
+							Installing… the server files are being downloaded in the background. Progress is logged in
+							the Console.
+						</p>
+					{/if}
+					{#if modpack.error}
+						<p class="text-destructive text-sm">{modpack.error}</p>
+					{/if}
+				</Card.Content>
+			{/if}
+		</Card.Root>
+
+		{#if modpack.manual.length > 0}
+			<Card.Root>
+				<Card.Header>
+					<Card.Title>Manual downloads</Card.Title>
+					<Card.Description>
+						These mods cannot be downloaded automatically through the CurseForge API. Download each file
+						from CurseForge, then upload it here — it is stored as{" "}
+						<code>mods/&lt;file name&gt;</code>.
+						{#if manualRemaining > 0}
+							· <span class="text-foreground font-medium">{manualRemaining} remaining</span>
+						{:else}
+							· all uploaded
+						{/if}
+					</Card.Description>
+				</Card.Header>
+				<Card.Content class="grid gap-2">
+					{#each modpack.manual as mod (mod.fileId)}
+						<div class="flex flex-wrap items-center gap-3 rounded-md border p-3">
+							<div class="min-w-0 flex-1">
+								<div class="flex items-center gap-2">
+									<span class="truncate text-sm font-medium">{mod.name}</span>
+									{#if isUploaded(mod.fileName)}
+										<Badge variant="default">
+											<CircleCheckIcon />
+											Uploaded
+										</Badge>
+									{/if}
+								</div>
+								<p class="text-muted-foreground mt-0.5 truncate font-mono text-xs">{mod.fileName}</p>
+							</div>
+							<Button size="sm" variant="outline" href={mod.url} target="_blank" rel="noopener">
+								<ExternalLinkIcon />
+								CurseForge
+							</Button>
+							<label
+								class={cn(
+									buttonVariants({ size: 'sm', variant: isUploaded(mod.fileName) ? 'secondary' : 'default' }),
+									'cursor-pointer',
+									uploadingId === mod.fileId && 'pointer-events-none opacity-60'
+								)}
+							>
+								<UploadIcon />
+								{uploadingId === mod.fileId ? 'Uploading…' : isUploaded(mod.fileName) ? 'Re-upload' : 'Upload file'}
+								<input
+									type="file"
+									class="hidden"
+									accept=".jar"
+									onchange={(event) => uploadManual(mod.fileId, mod.fileName, event)}
+								/>
+							</label>
+						</div>
+					{/each}
+				</Card.Content>
+			</Card.Root>
+		{/if}
+	{/if}
+
+	{#if showPicker || (loaded && !modpack)}
+		<Card.Root>
+			<Card.Header>
+				<Card.Title>{modpack ? 'Install a different modpack version' : 'Install a CurseForge modpack'}</Card.Title>
+				<Card.Description>
+					Browse CurseForge modpacks, pick a version, and the panel downloads the pack, extracts overrides
+					and installs mods. Requires <code>CURSEFORGE_API_KEY</code> in the panel <code>.env</code>.
+				</Card.Description>
+			</Card.Header>
+			<Card.Content>
+				<form onsubmit={install} class="grid gap-4">
+					<ModpackBrowser bind:selectedMod bind:selectedFileId />
+					<div class="flex items-center gap-2">
+						<Button type="submit" disabled={installing || !selectedMod || selectedFileId === null}>
+							<PackageIcon />
+							{installing ? 'Starting…' : modpack ? 'Install this version' : 'Create & install modpack'}
+						</Button>
+						{#if selectedMod}
+							<span class="text-muted-foreground text-xs">
+								{selectedMod.name}{selectedFileId !== null ? ` · file ${selectedFileId}` : ' · choose a version'}
+							</span>
+						{/if}
+					</div>
+				</form>
+			</Card.Content>
+		</Card.Root>
+	{/if}
+
+	{#if !loaded}
+		<p class="text-muted-foreground text-sm">Loading modpack status…</p>
+	{/if}
+</div>

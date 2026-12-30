@@ -1,9 +1,11 @@
 <script lang="ts">
 	import PlusIcon from '@lucide/svelte/icons/plus';
+	import PowerIcon from '@lucide/svelte/icons/power';
 	import ServerIcon from '@lucide/svelte/icons/server';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import * as Card from '#lib/components/ui/card/index.js';
 	import CreateServerDialog from '#lib/components/create-server-dialog.svelte';
+	import { LOADER_LABELS } from '#lib/types.js';
 	import type { PageProps } from './$types';
 
 	let { data }: PageProps = $props();
@@ -17,10 +19,16 @@
 			Modded Minecraft server instances managed by this panel.
 		</p>
 	</div>
-	<Button onclick={() => (createOpen = true)}>
-		<PlusIcon />
-		New server
-	</Button>
+	<div class="flex items-center gap-2">
+		<Button variant="outline" href="/lifecycle">
+			<PowerIcon />
+			Lifecycle
+		</Button>
+		<Button onclick={() => (createOpen = true)}>
+			<PlusIcon />
+			New server
+		</Button>
+	</div>
 </div>
 
 {#if data.servers.length === 0}
@@ -51,7 +59,7 @@
 					</Card.Header>
 					<Card.Content>
 						<div class="text-muted-foreground flex flex-wrap gap-1.5 text-xs">
-							<span class="bg-muted rounded px-1.5 py-0.5 capitalize">{server.loader}</span>
+							<span class="bg-muted rounded px-1.5 py-0.5">{LOADER_LABELS[server.loader]}</span>
 							{#if server.mcVersion}
 								<span class="bg-muted rounded px-1.5 py-0.5">{server.mcVersion}</span>
 							{/if}
