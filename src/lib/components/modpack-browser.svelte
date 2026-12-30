@@ -85,7 +85,7 @@
 	});
 </script>
 
-<div class="grid gap-3">
+<div class="grid min-w-0 gap-3">
 	<form
 		class="flex items-center gap-2"
 		onsubmit={(event) => {
@@ -110,12 +110,12 @@
 			<Skeleton class="h-12 w-full" />
 		</div>
 	{:else if results.length > 0}
-		<div class="grid max-h-52 gap-1 overflow-y-auto rounded-md border p-1">
+		<div class="grid max-h-52 min-w-0 gap-1 overflow-x-hidden overflow-y-auto rounded-md border p-1">
 			{#each results as mod (mod.id)}
 				<button
 					type="button"
 					class={cn(
-						'flex w-full cursor-pointer items-center gap-3 rounded px-2 py-1.5 text-left transition-colors',
+						'flex w-full min-w-0 cursor-pointer items-center gap-3 rounded px-2 py-1.5 text-left transition-colors',
 						selectedMod?.id === mod.id ? 'bg-accent text-accent-foreground' : 'hover:bg-muted'
 					)}
 					onclick={() => selectMod(mod)}
@@ -126,8 +126,10 @@
 						<div class="bg-muted size-8 shrink-0 rounded"></div>
 					{/if}
 					<div class="min-w-0 flex-1">
-						<div class="truncate text-sm font-medium">{mod.name}</div>
-						<div class="text-muted-foreground truncate text-xs">{mod.summary}</div>
+						<div class="text-sm font-medium break-words">{mod.name}</div>
+						<div class="text-muted-foreground text-xs break-words whitespace-normal">
+							{mod.summary}
+						</div>
 					</div>
 					<span class="text-muted-foreground shrink-0 text-[10px]">
 						{formatCount(mod.downloadCount)}
@@ -138,8 +140,8 @@
 	{/if}
 
 	{#if selectedMod}
-		<div class="grid gap-2">
-			<div class="text-sm font-medium">
+		<div class="grid min-w-0 gap-2">
+			<div class="text-sm font-medium break-words">
 				Versions of {selectedMod.name}
 				{#if loadingFiles}
 					<span class="text-muted-foreground text-xs">(loading…)</span>
@@ -150,18 +152,18 @@
 			{:else if !loadingFiles && files.length === 0}
 				<p class="text-muted-foreground text-xs">No files found for this modpack.</p>
 			{:else}
-				<div class="grid max-h-44 gap-1 overflow-y-auto rounded-md border p-1">
+				<div class="grid max-h-44 min-w-0 gap-1 overflow-x-hidden overflow-y-auto rounded-md border p-1">
 					{#each files as file (file.id)}
 						<button
 							type="button"
 							class={cn(
-								'flex w-full cursor-pointer items-center gap-2 rounded px-2 py-1.5 text-left text-sm transition-colors',
+								'flex w-full min-w-0 cursor-pointer items-center gap-2 rounded px-2 py-1.5 text-left text-sm transition-colors',
 								selectedFileId === file.id ? 'bg-accent text-accent-foreground' : 'hover:bg-muted'
 							)}
 							onclick={() => (selectedFileId = file.id)}
 						>
 							<span class="min-w-0 flex-1 truncate">{file.displayName}</span>
-							<span class="text-muted-foreground shrink-0 text-[10px]">
+							<span class="text-muted-foreground hidden max-w-28 shrink-0 truncate text-[10px] sm:inline-block">
 								{mcVersions(file).slice(0, 3).join(', ')}
 							</span>
 							<Badge variant="outline" class="shrink-0 text-[10px]">

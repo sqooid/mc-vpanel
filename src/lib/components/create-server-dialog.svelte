@@ -86,7 +86,7 @@
 </script>
 
 <Dialog.Root bind:open>
-	<Dialog.Content class="max-h-[88svh] overflow-y-auto sm:max-w-xl">
+	<Dialog.Content class="max-h-[88svh] overflow-x-hidden overflow-y-auto sm:max-w-xl">
 		<Dialog.Header>
 			<Dialog.Title>New server</Dialog.Title>
 			<Dialog.Description>
